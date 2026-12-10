@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/InkyQuill/open-edda/fileproject"
 )
@@ -100,7 +99,7 @@ func localSnapshotPhase(ctx context.Context, source, destination, phase string, 
 			}
 		case info.Mode().IsRegular():
 			node.Kind = "file"
-			file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+			file, err := openRootNoFollow(root, name)
 			if err != nil {
 				return err
 			}

@@ -13,7 +13,6 @@ import (
 
 	"github.com/InkyQuill/open-edda/markdownio"
 	"github.com/InkyQuill/open-edda/store"
-	"github.com/mattn/go-sqlite3"
 )
 
 var ErrConflict = errors.New("content revision conflict")
@@ -68,7 +67,7 @@ func (s *Service) CreateProject(ctx context.Context, input CreateProjectInput) (
 		CreatedAt: now,
 		UpdatedAt: now,
 	}); err != nil {
-		if isSQLiteConstraint(err, sqlite3.ErrConstraintUnique) {
+		if store.IsUniqueConstraint(err) {
 			return StoryProject{}, ErrConflict
 		}
 		return StoryProject{}, fmt.Errorf("create story project: %w", err)
@@ -97,7 +96,7 @@ func (s *Service) ImportElysiumProject(ctx context.Context, authorID string, tit
 			CreatedAt: now,
 			UpdatedAt: now,
 		}); err != nil {
-			if isSQLiteConstraint(err, sqlite3.ErrConstraintUnique) {
+			if store.IsUniqueConstraint(err) {
 				return ErrConflict
 			}
 			return fmt.Errorf("create story project: %w", err)
@@ -128,7 +127,7 @@ func (s *Service) ImportElysiumProject(ctx context.Context, authorID string, tit
 				CreatedAt:       now,
 				UpdatedAt:       now,
 			}); err != nil {
-				if isSQLiteConstraint(err, sqlite3.ErrConstraintUnique) {
+				if store.IsUniqueConstraint(err) {
 					return ErrConflict
 				}
 				return fmt.Errorf("create content item: %w", err)
@@ -235,7 +234,7 @@ func (s *Service) CreateContent(ctx context.Context, input CreateContentInput) (
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}); err != nil {
-			if isSQLiteConstraint(err, sqlite3.ErrConstraintUnique) {
+			if store.IsUniqueConstraint(err) {
 				return ErrConflict
 			}
 			return fmt.Errorf("create content item: %w", err)
@@ -1057,9 +1056,4 @@ func newID(prefix string) string {
 
 func nowString() string {
 	return time.Now().UTC().Format(time.RFC3339Nano)
-}
-
-func isSQLiteConstraint(err error, code sqlite3.ErrNoExtended) bool {
-	var sqliteErr sqlite3.Error
-	return errors.As(err, &sqliteErr) && sqliteErr.ExtendedCode == code
 }

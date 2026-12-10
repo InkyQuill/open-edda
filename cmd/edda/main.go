@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -47,6 +48,18 @@ func run(args []string, stdout io.Writer, stderr io.Writer) error {
 	}
 	if _, ok := commandHelp[args[0]]; ok && wantsCommandHelp(args[1:]) {
 		return printCommandHelp(args[0], stdout)
+	}
+	if runtime.GOOS != "linux" {
+		switch args[0] {
+		case "take", "conflicts", "resolve":
+			return errors.New("this operation requires the Linux update recovery implementation")
+		}
+	}
+	if runtime.GOOS == "windows" {
+		switch args[0] {
+		case "send", "attach", "move", "rm", "restore", "import":
+			return errors.New("this operation is not supported by the Windows CLI")
+		}
 	}
 	prepared, err := prepareInteractivePath(args[0], args[1:], stderr)
 	if err != nil {
@@ -151,6 +164,7 @@ func runStatus(args []string, stdout io.Writer) error {
 	flags.BoolVar(&options.Offline, "offline", false, "inspect local files without contacting the server")
 	flags.BoolVar(&options.Online, "online", false, "require a successful server check")
 	flags.BoolVar(&options.JSON, "json", false, "machine-readable status")
+	flags.BoolVar(&options.ReadOnly, "read-only", false, "do not write the local digest index")
 	flags.BoolVar(&options.Verbose, "verbose", false, "show paths and connection details")
 	flags.DurationVar(&options.Timeout, "timeout", 5*time.Second, "maximum time for the server check")
 	if err := flags.Parse(flagArgs); err != nil {

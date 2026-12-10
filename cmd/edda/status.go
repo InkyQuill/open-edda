@@ -19,8 +19,8 @@ import (
 )
 
 type statusOptions struct {
-	Offline, Online, JSON, Verbose bool
-	Timeout                        time.Duration
+	Offline, Online, JSON, Verbose, ReadOnly bool
+	Timeout                                  time.Duration
 }
 type pathChange struct {
 	Path   string `json:"path"`
@@ -92,7 +92,11 @@ func runNetworkStatus(root string, output io.Writer, options statusOptions) erro
 	defer stop()
 	ctx, output, finish := observeSync(ctx, output, options.JSON)
 	defer finish()
-	inventory, err := fileproject.ScanInventory(ctx, root, state.localExclusions(), state.Base.Entries, state.Identity)
+	scan := fileproject.ScanInventory
+	if options.ReadOnly {
+		scan = fileproject.ScanInventoryReadOnly
+	}
+	inventory, err := scan(ctx, root, state.localExclusions(), state.Base.Entries, state.Identity)
 	if err != nil {
 		return err
 	}

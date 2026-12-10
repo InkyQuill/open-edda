@@ -91,6 +91,32 @@ func TestGetSendTwoCopiesAndWebConflict(t *testing.T) {
 	if !strings.Contains(runSyncTest(t, "status", b), "Local changes") {
 		t.Fatal("status lost dirty state")
 	}
+	historical := filepath.Join(parent, "historical snapshot")
+	var receipt struct {
+		Schema    int    `json:"schema_version"`
+		Project   string `json:"project"`
+		Version   string `json:"version"`
+		Directory string `json:"directory"`
+	}
+	dirtyBefore := snapshotFiles(t, b)
+	raw := runSyncTest(t, "get", historical, "--server", server, "--project", id, "--version", first.ID, "--json")
+	if err := json.Unmarshal([]byte(raw), &receipt); err != nil || receipt.Schema != 1 || receipt.Project != id || receipt.Version != first.ID || receipt.Directory != historical {
+		t.Fatalf("snapshot receipt: %q, %v", raw, err)
+	}
+	historyState, err := readCheckout(historical)
+	if err != nil || historyState.Base.ID != first.ID {
+		t.Fatalf("snapshot checkout base: %q, %v", historyState.Base.ID, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(historical, "kb", "一.md")); err != nil || string(data) != "Первая версия.\r\n" {
+		t.Fatalf("historical contents: %q, %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(historical, "binary")); err != nil || !bytes.Equal(data, []byte{0, 255}) {
+		t.Fatalf("historical binary: %v, %v", data, err)
+	}
+	head, err := versions.Version(context.Background(), "author", id, "")
+	if err != nil || head.ID != second.ID || !reflect.DeepEqual(dirtyBefore, snapshotFiles(t, b)) {
+		t.Fatalf("download changed the server head or the dirty checkout: %v", err)
+	}
 	// Deletion and empty directories are represented in the complete manifest.
 	if err := os.Remove(filepath.Join(c, "binary")); err != nil {
 		t.Fatal(err)

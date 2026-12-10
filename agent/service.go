@@ -15,7 +15,6 @@ import (
 	"github.com/InkyQuill/open-edda/project"
 	"github.com/InkyQuill/open-edda/skill"
 	"github.com/InkyQuill/open-edda/store"
-	"github.com/mattn/go-sqlite3"
 )
 
 const maxToolRounds = 4
@@ -323,7 +322,7 @@ func (s *Service) CreateProviderConfig(ctx context.Context, input CreateProvider
 		CreatedAt:       provider.CreatedAt,
 		UpdatedAt:       provider.UpdatedAt,
 	}); err != nil {
-		if isSQLiteConstraint(err, sqlite3.ErrConstraintUnique) {
+		if store.IsUniqueConstraint(err) {
 			return ProviderConfig{}, project.ErrConflict
 		}
 		return ProviderConfig{}, fmt.Errorf("create provider config: %w", err)
@@ -423,7 +422,7 @@ func (s *Service) CreateModelVariant(ctx context.Context, input CreateModelVaria
 		CreatedAt:                 model.CreatedAt,
 		UpdatedAt:                 model.UpdatedAt,
 	}); err != nil {
-		if isSQLiteConstraint(err, sqlite3.ErrConstraintUnique) {
+		if store.IsUniqueConstraint(err) {
 			return ModelVariant{}, project.ErrConflict
 		}
 		return ModelVariant{}, fmt.Errorf("create model variant: %w", err)
@@ -1891,11 +1890,6 @@ func validateMessageRole(value MessageRole) error {
 	default:
 		return fmt.Errorf("invalid message role %q: %w", value, ErrInvalidInput)
 	}
-}
-
-func isSQLiteConstraint(err error, code sqlite3.ErrNoExtended) bool {
-	var sqliteErr sqlite3.Error
-	return errors.As(err, &sqliteErr) && sqliteErr.ExtendedCode == code
 }
 
 func nullString(value string) sql.NullString {

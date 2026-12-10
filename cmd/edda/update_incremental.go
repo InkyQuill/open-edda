@@ -11,11 +11,9 @@ import (
 	"reflect"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/InkyQuill/open-edda/fileproject"
 	"github.com/InkyQuill/open-edda/project"
-	"golang.org/x/sys/unix"
 )
 
 // subsetVersion retains the ancestors required by ValidateTree, but only the
@@ -226,7 +224,7 @@ func buildIncrementalResult(ctx context.Context, root string, state checkout, p 
 }
 
 func cloneUpdateFile(ctx context.Context, source, target string, mode os.FileMode) error {
-	in, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	in, err := openExistingNoFollow(source)
 	if err != nil {
 		return err
 	}
@@ -246,7 +244,7 @@ func cloneUpdateFile(ctx context.Context, source, target string, mode os.FileMod
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := unix.IoctlFileClone(int(out.Fd()), int(in.Fd())); err != nil {
+	if err := cloneFile(out, in); err != nil {
 		if err := out.Truncate(0); err != nil {
 			return err
 		}

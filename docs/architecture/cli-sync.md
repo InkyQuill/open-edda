@@ -24,7 +24,7 @@ edda get
 # Select the project and enter a new local folder when prompted.
 ```
 
-The CLI is human-first. In a terminal, omitted required values are requested; connected-project commands discover the nearest `.edda` in the current directory or its parents, and explicit arguments skip the corresponding prompts. Outside a project, folder prompts offer the current directory where appropriate. Optional settings retain defaults. `--json` selects machine output on `projects`, `create`, `history` and `import` and disables prompts for those commands. Without a terminal, required inputs must be supplied as arguments; commands never wait for a dialogue. `edda COMMAND --help` and `edda help COMMAND` explain each operation with examples. Server addresses and credentials are reused from login.
+The CLI is human-first. In a terminal, omitted required values are requested; connected-project commands discover the nearest `.edda` in the current directory or its parents, and explicit arguments skip the corresponding prompts. Outside a project, folder prompts offer the current directory where appropriate. Optional settings retain defaults. `--json` selects machine output on `projects`, `create`, `history`, `get` and `import` and disables prompts for those commands. Without a terminal, required inputs must be supplied as arguments; commands never wait for a dialogue. `edda COMMAND --help` and `edda help COMMAND` explain each operation with examples. Server addresses and credentials are reused from login.
 
 For scripts, the first upload can be `edda send ./book --title "My book"` or `edda send ./book --project PROJECT_ID`; optional `--server URL` and repeated `--exclude relative/path` apply only to first attachment. Ordinary sends use the persisted connection and exact exclusions plus the current root `.eddaignore`; see [ignore rules](folder-import.md#eddaignore). The first-send workflow validates the folder before creating a project, attaches it, then runs the regular transactional send. If upload fails after attachment, repeat `edda send ./book`; existing recovery rules apply. Existing `.edda` metadata is never replaced. Cancellation before choosing/creating a project has no remote or local side effects.
 
@@ -36,7 +36,23 @@ For scripts, the first upload can be `edda send ./book --title "My book"` or `ed
 
 `OPEN_EDDA_URL` and `OPEN_EDDA_TOKEN` override the connection for discovery/import/get. A checkout binds sends to its recorded server/project; a global URL change cannot redirect its content. A saved token is reused only for the same server URL. An explicitly supplied environment token takes precedence. Redirects are refused. Use HTTPS outside local development.
 
-`get` requires a new destination under an existing parent. It downloads a pinned manifest and verifies every file's byte length and SHA-256 in a private sibling directory. Paths are validated before file creation. Files, directories and `.edda/checkout.json` are synced to disk before a no-replace directory rename installs the checkout. This installation currently uses Linux `renameat2`; other operating systems/filesystems are not qualified. Failed downloads expose no partial destination. A competing destination, including an empty folder or symlink, is never overwritten.
+`get` requires a new destination under an existing parent. It downloads a pinned manifest and verifies every file's byte length and SHA-256 in a private sibling directory. Paths are validated before file creation. Files, directories and `.edda/checkout.json` are synced to disk before a no-replace directory rename installs the checkout. A competing destination, including an empty folder or symlink, is never overwritten. Before installation, a failed download exposes no partial destination. If an error occurs after installation (for example during the parent directory sync), the complete snapshot may already exist; inspect the destination before retrying.
+
+For automation, `edda get NEW_DIRECTORY --project ID --version VERSION_ID --json` emits one receipt after successful installation and sync:
+
+```json
+{"schema_version":1,"project":"PROJECT_ID","version":"VERSION_ID","directory":"/absolute/new-directory"}
+```
+
+The version and project in the receipt are verified against the request. No server API or checkout schema changes are required.
+
+| Platform | No-replace installation | Verification |
+| --- | --- | --- |
+| Linux | `renameat2` with `RENAME_NOREPLACE` | Linux tests and loopback workflow |
+| macOS | `renamex_np` with `RENAME_EXCL` | Client CLI cross-build only |
+| Windows | `MoveFileExW` with `MOVEFILE_WRITE_THROUGH`, without replacement | Client CLI cross-build only |
+
+Windows directory sync uses a backup-semantics handle and propagates flush failures. macOS and Windows runtime behavior, filesystem compatibility and power-loss durability are not qualified. The non-CGO cross-builds are HTTP clients, not SQLite server builds. Server backup and the existing Linux-specific update recovery commands are unavailable outside Linux. Windows also rejects local synchronization mutations that rely on the Linux/Unix filesystem implementations instead of emulating them without their safeguards.
 
 The nearest `.edda` is a discovery boundary: nested or invalid metadata never causes the CLI to silently choose a parent project. File paths for `move --from/--to` and `resolve --path` remain relative to that project root. Import saves the exact publication receipt as the synchronization base, including on retry after a lost response; a newer server head is reconciled by `take`.
 
@@ -74,7 +90,7 @@ The receipt must match project, parent, operation and entries before the local b
 
 `status` compares working paths/hashes against the acknowledged manifest and, by default, checks the current server manifest. It downloads no file bodies and never advances the acknowledged base or creates an update transaction. The compact result separates local edits, incoming server changes, overlapping changes, unfinished operations and the next useful command. Exact local/server content matches are recognized even if a version acknowledgement is still needed. Connection identifiers, changed paths and exclusions appear with `--verbose`.
 
-`status --offline` makes no network requests and explicitly marks server state as unchecked. The default server check has a five-second deadline (`--timeout 5s`); connection/authentication failures retain the useful local result, mark server state unknown, and report an actionable diagnostic on stderr. `--online` requires a successful remote check and exits nonzero if it fails. `--json` emits one uncolored JSON object on stdout, with `schema_version: 1`, local change counts/paths, remote state/version/check time, conflicts and pending-operation flags. Unknown remote changes are absent rather than reported as zero. Normal fallback exits successfully; strict online failure and unsupported local entries exit nonzero. Status may refresh the disposable local digest index and saved authentication, but never uploads or edits project contents. No separate fetch step is required. `send` still verifies the head before publication; stale bases fail without discarding either side.
+`status --offline` makes no network requests and explicitly marks server state as unchecked. The default server check has a five-second deadline (`--timeout 5s`); connection/authentication failures retain the useful local result, mark server state unknown, and report an actionable diagnostic on stderr. `--online` requires a successful remote check and exits nonzero if it fails. `--json` emits one uncolored JSON object on stdout, with `schema_version: 1`, local change counts/paths, remote state/version/check time, conflicts and pending-operation flags. Unknown remote changes are absent rather than reported as zero. Normal fallback exits successfully; strict online failure and unsupported local entries exit nonzero. Status may refresh the disposable local digest index and saved authentication, but never uploads or edits project contents. Use `status --read-only` to prevent index writes when verifying a working copy before a snapshot download. No separate fetch step is required. `send` still verifies the head before publication; stale bases fail without discarding either side.
 
 ## Updating an existing copy
 
@@ -111,7 +127,7 @@ The optimization is at **whole-file content-object granularity**, not a block-de
 
 Progress distinguishes inspecting the working tree, preparing incoming changes, conflict base/local copies, staging changed paths, checking concurrent edits, and applying changed paths. Identical completion/phase-transition lines are suppressed, while timed heartbeats remain visible during slow work. Byte counts during incoming preparation represent network downloads; local reuse can legitimately show zero downloaded bytes. Retries can resend objects uploaded before an unacknowledged publication, unless the publication receipt is already present.
 
-See the [measurement and implementation record](../audit/2026-10-08-cli-sync-performance.md). macOS/Windows qualification remains deferred until release.
+See the [measurement and implementation record](../audit/2026-10-08-cli-sync-performance.md). Those performance measurements apply to Linux only.
 
 ## Deliberate remaining work
 

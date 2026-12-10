@@ -18,13 +18,13 @@ import (
 
 	"github.com/InkyQuill/open-edda/fileproject"
 	"github.com/InkyQuill/open-edda/project"
-	"golang.org/x/sys/unix"
 )
 
 func runNetworkGet(args []string, output io.Writer) error {
 	flags := flag.NewFlagSet("get", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	quiet := flags.Bool("quiet", false, "hide progress")
+	machine := flags.Bool("json", false, "output a verified snapshot receipt")
 	destination, flagArgs := splitOptionalPath(args)
 	server := flags.String("server", "", "server override")
 	id := flags.String("project", "", "project ID")
@@ -34,6 +34,9 @@ func runNetworkGet(args []string, output io.Writer) error {
 	}
 	if flags.NArg() != 0 || destination == "." {
 		return errors.New("usage: edda get NEW_DIRECTORY --project ID [--server URL]")
+	}
+	if *machine && *id == "" {
+		return errors.New("get --json requires --project")
 	}
 	if err := askProject(id, *server, output); err != nil {
 		return err
@@ -57,14 +60,17 @@ func runNetworkGet(args []string, output io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, output, finish := observeSync(ctx, output, *quiet)
+	ctx, output, finish := observeSync(ctx, output, *quiet || *machine)
 	defer finish()
 	syncPhase(ctx, "Checking server version")
 	version, err := client.version(ctx, "versions/"+url.PathEscape(*versionID))
 	if err != nil {
 		return err
 	}
-	stage, err := os.MkdirTemp(filepath.Dir(absolute), ".edda-get-")
+	if *versionID != "current" && version.ID != *versionID {
+		return errors.New("server returned a different version")
+	}
+	stage, err := makeSnapshotStage(filepath.Dir(absolute))
 	if err != nil {
 		return err
 	}
@@ -72,13 +78,21 @@ func runNetworkGet(args []string, output io.Writer) error {
 	if err = downloadCheckout(ctx, client, version, stage, c.Server); err != nil {
 		return err
 	}
-	// Linux no-replace rename prevents a destination created during download from
+	// A no-replace rename prevents a destination created during download from
 	// being overwritten. All files and metadata are durable before installation.
-	if err = unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, absolute, unix.RENAME_NOREPLACE); err != nil {
+	if err = installDirectoryNoReplace(stage, absolute); err != nil {
 		return fmt.Errorf("install checkout without overwriting: %w", err)
 	}
 	if err = syncDirectory(filepath.Dir(absolute)); err != nil {
 		return err
+	}
+	if *machine {
+		return json.NewEncoder(output).Encode(struct {
+			Schema    int    `json:"schema_version"`
+			Project   string `json:"project"`
+			Version   string `json:"version"`
+			Directory string `json:"directory"`
+		}{1, version.ProjectID, version.ID, absolute})
 	}
 	heading(output, styled(output, "32", "Project downloaded."))
 	statusLine(output, "Folder", terminalText(absolute))
@@ -279,7 +293,7 @@ func runNetworkSend(args []string, output io.Writer) error {
 		if !info.Mode().IsRegular() {
 			return errors.New("staged file must be regular")
 		}
-		file, err := stage.OpenFile(entry.ID, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		file, err := openRootNoFollow(stage, entry.ID)
 		if err != nil {
 			return err
 		}
