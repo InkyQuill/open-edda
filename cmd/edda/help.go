@@ -49,7 +49,8 @@ A nonempty remote must match the local files exactly. --exclude is repeatable.`,
   edda get [NEW_DIRECTORY] [--project ID] [--server URL] [--version ID] [--quiet] [--json]
 Missing destination and project are requested. Existing folders are never replaced.
 --version selects a historical version; the default is the current version.
---json requires a destination and project and prints a receipt after installation.`,
+--json requires a destination and project and prints a receipt after installation.
+--outside-checkout FOLDER guards desktop downloads: start get in the selected parent directory.`,
 	"take": `Bring server changes into a connected local folder.
   edda take [FOLDER] [--restart] [--quiet]
 Local edits are merged; conflicting files require edda conflicts and edda resolve.

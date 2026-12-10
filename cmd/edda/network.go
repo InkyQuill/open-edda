@@ -29,6 +29,7 @@ func runNetworkGet(args []string, output io.Writer) error {
 	server := flags.String("server", "", "server override")
 	id := flags.String("project", "", "project ID")
 	versionID := flags.String("version", "current", "saved version ID")
+	outside := flags.String("outside-checkout", "", "require the destination parent to be the process working directory, outside this checkout")
 	if err := flags.Parse(flagArgs); err != nil {
 		return err
 	}
@@ -45,7 +46,25 @@ func runNetworkGet(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Lstat(absolute); err == nil {
+	target, parent := absolute, filepath.Dir(absolute)
+	var checkParent func() error
+	if *outside != "" {
+		if !filepath.IsAbs(*outside) || !filepath.IsAbs(destination) || absolute == parent {
+			return errors.New("guarded get requires absolute destination and checkout paths")
+		}
+		checkout, err := os.Stat(*outside)
+		if err != nil {
+			return err
+		}
+		checkParent = func() error { return checkSnapshotParent(parent, *outside, checkout) }
+		if err := checkParent(); err != nil {
+			return err
+		}
+		// In guarded mode the launcher starts the process in the selected parent.
+		// Keep all writes relative to that directory, without reopening its name.
+		target = filepath.Base(absolute)
+	}
+	if _, err := os.Lstat(target); err == nil {
 		return errors.New("destination already exists; get never replaces local work")
 	} else if !os.IsNotExist(err) {
 		return err
@@ -70,7 +89,14 @@ func runNetworkGet(args []string, output io.Writer) error {
 	if *versionID != "current" && version.ID != *versionID {
 		return errors.New("server returned a different version")
 	}
-	stage, err := makeSnapshotStage(filepath.Dir(absolute))
+	stageParent := parent
+	if checkParent != nil {
+		if err := checkParent(); err != nil {
+			return err
+		}
+		stageParent = "."
+	}
+	stage, err := makeSnapshotStage(stageParent)
 	if err != nil {
 		return err
 	}
@@ -78,13 +104,23 @@ func runNetworkGet(args []string, output io.Writer) error {
 	if err = downloadCheckout(ctx, client, version, stage, c.Server); err != nil {
 		return err
 	}
+	if checkParent != nil {
+		if err := checkParent(); err != nil {
+			return err
+		}
+	}
 	// A no-replace rename prevents a destination created during download from
 	// being overwritten. All files and metadata are durable before installation.
-	if err = installDirectoryNoReplace(stage, absolute); err != nil {
+	if err = installDirectoryNoReplace(stage, target); err != nil {
 		return fmt.Errorf("install checkout without overwriting: %w", err)
 	}
-	if err = syncDirectory(filepath.Dir(absolute)); err != nil {
+	if err = syncDirectory(stageParent); err != nil {
 		return err
+	}
+	if checkParent != nil {
+		if err := checkParent(); err != nil {
+			return err
+		}
 	}
 	if *machine {
 		return json.NewEncoder(output).Encode(struct {
@@ -98,6 +134,40 @@ func runNetworkGet(args []string, output io.Writer) error {
 	statusLine(output, "Folder", terminalText(absolute))
 	fmt.Fprintln(output, "Next: open the folder and run edda status.")
 	return nil
+}
+
+// Resolve aliases only for validation. The caller never writes through parent.
+func checkSnapshotParent(parent, checkoutPath string, checkout os.FileInfo) error {
+	currentCheckout, err := os.Stat(checkoutPath)
+	if err != nil || !checkout.IsDir() || !os.SameFile(checkout, currentCheckout) {
+		return errors.New("working checkout changed during snapshot download")
+	}
+	cwd, err := os.Stat(".")
+	if err != nil {
+		return err
+	}
+	ancestor, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return err
+	}
+	selected, err := os.Stat(ancestor)
+	if err != nil || !os.SameFile(cwd, selected) {
+		return errors.New("selected snapshot parent changed")
+	}
+	for info := selected; ; {
+		if os.SameFile(info, checkout) {
+			return errors.New("select a new directory outside the working checkout")
+		}
+		next := filepath.Dir(ancestor)
+		if next == ancestor {
+			return nil
+		}
+		ancestor = next
+		info, err = os.Stat(ancestor)
+		if err != nil {
+			return err
+		}
+	}
 }
 
 func networkRoot(command string, args []string) (string, error) {

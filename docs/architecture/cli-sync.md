@@ -38,6 +38,8 @@ For scripts, the first upload can be `edda send ./book --title "My book"` or `ed
 
 `get` requires a new destination under an existing parent. It downloads a pinned manifest and verifies every file's byte length and SHA-256 in a private sibling directory. Paths are validated before file creation. Files, directories and `.edda/checkout.json` are synced to disk before a no-replace directory rename installs the checkout. A competing destination, including an empty folder or symlink, is never overwritten. Before installation, a failed download exposes no partial destination. If an error occurs after installation (for example during the parent directory sync), the complete snapshot may already exist; inspect the destination before retrying.
 
+Desktop callers can start the CLI in the selected parent and pass `--outside-checkout WORKING_PROJECT`. In this mode both paths must be absolute, but staging, cleanup and no-replace installation use paths relative to the process working directory. The CLI checks that this directory still matches the selected parent and is outside the working checkout before staging and installation. A changed destination yields no success receipt.
+
 For automation, `edda get NEW_DIRECTORY --project ID --version VERSION_ID --json` emits one receipt after successful installation and sync:
 
 ```json
