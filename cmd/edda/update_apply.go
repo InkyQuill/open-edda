@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/InkyQuill/open-edda/fileproject"
 	"github.com/InkyQuill/open-edda/project"
@@ -160,41 +161,60 @@ func applyUpdateObserved(ctx context.Context, root string, state checkout, p upd
 	if len(conflicts) > 0 {
 		return errors.New("resolve all conflicts before applying")
 	}
-	if err = buildUpdateResult(ctx, root, state, p, sources); err != nil {
-		return err
+	var after []localNode
+	if p.Incremental {
+		after, p.Units, err = buildIncrementalResult(ctx, root, state, p, sources)
+	} else {
+		err = buildUpdateResult(ctx, root, state, p, sources)
+		if err == nil {
+			after, err = localSnapshot(ctx, filepath.Join(root, ".edda", state.Update, "result"), "")
+		}
 	}
-	dir := filepath.Join(root, ".edda", state.Update)
-	after, err := localSnapshot(ctx, filepath.Join(dir, "result"), "")
 	if err != nil {
 		return err
 	}
-	before, err := localSnapshot(ctx, root, "")
+	dir := filepath.Join(root, ".edda", state.Update)
+	before, err := localSnapshotPhase(ctx, root, "", "Checking working tree for concurrent edits")
 	if err != nil {
 		return err
 	}
 	if !reflect.DeepEqual(before, p.Snapshot) {
 		return errors.New("local files changed since update preparation; run take --restart to prepare again (snapshots are retained)")
 	}
-	names := map[string]bool{}
-	for _, list := range [][]localNode{before, after} {
-		for _, n := range list {
-			names[strings.Split(n.Path, "/")[0]] = true
+	if !p.Incremental {
+		names := map[string]bool{}
+		for _, list := range [][]localNode{before, after} {
+			for _, n := range list {
+				names[strings.Split(n.Path, "/")[0]] = true
+			}
+		}
+		ordered := []string{}
+		for name := range names {
+			ordered = append(ordered, name)
+		}
+		sort.Strings(ordered)
+		p.Units = nil
+		for _, name := range ordered {
+			oldNodes, newNodes := nodesUnder(before, name), nodesUnder(after, name)
+			if !reflect.DeepEqual(oldNodes, newNodes) {
+				p.Units = append(p.Units, updateUnit{Name: name, Old: len(oldNodes) > 0, New: len(newNodes) > 0, Phase: "pending"})
+			}
 		}
 	}
-	ordered := []string{}
-	for name := range names {
-		ordered = append(ordered, name)
-	}
-	sort.Strings(ordered)
-	p.Units = nil
-	for _, name := range ordered {
-		oldNodes, newNodes := nodesUnder(before, name), nodesUnder(after, name)
-		if !reflect.DeepEqual(oldNodes, newNodes) {
-			p.Units = append(p.Units, updateUnit{Name: name, Old: len(oldNodes) > 0, New: len(newNodes) > 0, Phase: "pending"})
-		}
-	}
-	for _, name := range []string{"backup", "displaced"} {
+	for _, name := range []string{"backup", "displaced", "journal"} {
 		if err = os.MkdirAll(filepath.Join(dir, name), 0700); err != nil {
+			return err
+		}
+	}
+	for _, u := range p.Units {
+		for _, folder := range []string{"backup", "displaced"} {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, folder, u.Name)), 0700); err != nil {
+				return err
+			}
+		}
+	}
+	for _, folder := range []string{"backup", "displaced"} {
+		if err := syncTreeDirectories(filepath.Join(dir, folder)); err != nil {
 			return err
 		}
 	}
@@ -202,29 +222,36 @@ func applyUpdateObserved(ctx context.Context, root string, state checkout, p upd
 	if err = saveUpdate(root, state, p); err != nil {
 		return err
 	}
+	quietChecks := fileproject.WithProgress(ctx, func(fileproject.Progress) {})
+	fileproject.ReportProgress(ctx, fileproject.Progress{Phase: "Applying changed paths", Total: int64(len(p.Units))})
 	for i := range p.Units {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
 		u := &p.Units[i]
 		u.Phase = "moving"
-		if err = saveUpdate(root, state, p); err != nil {
+		if err = saveUpdateUnit(root, state, p, *u); err != nil {
 			return err
 		}
 		if u.Old {
 			if err = renameNoReplace(filepath.Join(root, u.Name), filepath.Join(dir, "backup", u.Name)); err != nil {
 				return err
 			}
-			if err = syncDirectory(root); err != nil {
+			if err = syncDirectory(filepath.Dir(filepath.Join(root, u.Name))); err != nil {
 				return err
 			}
-			if err = syncDirectory(filepath.Join(dir, "backup")); err != nil {
+			if err = syncDirectory(filepath.Dir(filepath.Join(dir, "backup", u.Name))); err != nil {
 				return err
 			}
 		}
 		observe("backup")
 		if u.Old {
-			moved, checkErr := localSnapshot(ctx, filepath.Join(dir, "backup"), "", u.Name)
+			// A rename and directory fsync do not flush recently edited file data.
+			// Persist the retained originals before installing anything over them.
+			if err := syncRetainedNodes(ctx, filepath.Join(dir, "backup"), nodesUnder(p.Snapshot, u.Name)); err != nil {
+				return err
+			}
+			moved, checkErr := localSnapshot(quietChecks, filepath.Join(dir, "backup"), "", u.Name)
 			if checkErr != nil {
 				return checkErr
 			}
@@ -233,23 +260,24 @@ func applyUpdateObserved(ctx context.Context, root string, state checkout, p upd
 			}
 		}
 		u.Phase = "backed-up"
-		if err = saveUpdate(root, state, p); err != nil {
+		if err = saveUpdateUnit(root, state, p, *u); err != nil {
 			return err
 		}
 		if u.New {
 			if err = renameNoReplace(filepath.Join(dir, "result", u.Name), filepath.Join(root, u.Name)); err != nil {
 				return err
 			}
-			if err = syncDirectory(root); err != nil {
+			if err = syncDirectory(filepath.Dir(filepath.Join(root, u.Name))); err != nil {
 				return err
 			}
-			if err = syncDirectory(filepath.Join(dir, "result")); err != nil {
+			if err = syncDirectory(filepath.Dir(filepath.Join(dir, "result", u.Name))); err != nil {
 				return err
 			}
 		}
 		observe("install")
+		fileproject.ReportProgress(ctx, fileproject.Progress{Phase: "Applying changed paths", Done: int64(i + 1), Total: int64(len(p.Units)), Path: u.Name})
 		u.Phase = "installed"
-		if err = saveUpdate(root, state, p); err != nil {
+		if err = saveUpdateUnit(root, state, p, *u); err != nil {
 			return err
 		}
 	}
@@ -279,7 +307,7 @@ func applyUpdateObserved(ctx context.Context, root string, state checkout, p upd
 	return writePrivateJSON(checkoutPath(root), state)
 }
 
-// Interrupted application rolls back all touched top-level entries. Any files
+// Interrupted application rolls back all touched journal entries. Any files
 // edited after the interruption are moved into displaced/, never overwritten.
 func recoverUpdate(root string, state checkout, p updatePlan) error {
 	if state.Base.ID == p.Remote.ID {
@@ -294,6 +322,14 @@ func recoverUpdate(root string, state checkout, p updatePlan) error {
 	if err := os.MkdirAll(filepath.Join(dir, "displaced"), 0700); err != nil {
 		return err
 	}
+	if p.Incremental {
+		if err := os.MkdirAll(filepath.Join(dir, "journal"), 0700); err != nil {
+			return err
+		}
+		if err := syncDirectory(dir); err != nil {
+			return err
+		}
+	}
 	for i := len(p.Units) - 1; i >= 0; i-- {
 		u := &p.Units[i]
 		if u.Phase == "pending" || u.Phase == "restored" {
@@ -304,7 +340,7 @@ func recoverUpdate(root string, state checkout, p updatePlan) error {
 		if u.Old && !exists(original) {
 			if (u.Phase == "moving" || u.Phase == "restoring") && exists(current) {
 				u.Phase = "restored"
-				if err := saveUpdate(root, state, p); err != nil {
+				if err := saveUpdateUnit(root, state, p, *u); err != nil {
 					return err
 				}
 				continue
@@ -312,17 +348,20 @@ func recoverUpdate(root string, state checkout, p updatePlan) error {
 			return fmt.Errorf("missing update backup for %q; retained local snapshot requires inspection", u.Name)
 		}
 		u.Phase = "restoring"
-		if err := saveUpdate(root, state, p); err != nil {
+		if err := saveUpdateUnit(root, state, p, *u); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, "displaced", u.Name)), 0700); err != nil {
 			return err
 		}
 		if exists(current) {
 			if err := renameNoReplace(current, filepath.Join(dir, "displaced", u.Name+"-"+randomSyncID())); err != nil {
 				return err
 			}
-			if err := syncDirectory(root); err != nil {
+			if err := syncDirectory(filepath.Dir(filepath.Join(root, u.Name))); err != nil {
 				return err
 			}
-			if err := syncDirectory(filepath.Join(dir, "displaced")); err != nil {
+			if err := syncDirectory(filepath.Dir(filepath.Join(dir, "displaced", u.Name))); err != nil {
 				return err
 			}
 		}
@@ -330,15 +369,15 @@ func recoverUpdate(root string, state checkout, p updatePlan) error {
 			if err := renameNoReplace(original, current); err != nil {
 				return err
 			}
-			if err := syncDirectory(root); err != nil {
+			if err := syncDirectory(filepath.Dir(filepath.Join(root, u.Name))); err != nil {
 				return err
 			}
-			if err := syncDirectory(filepath.Join(dir, "backup")); err != nil {
+			if err := syncDirectory(filepath.Dir(filepath.Join(dir, "backup", u.Name))); err != nil {
 				return err
 			}
 		}
 		u.Phase = "restored"
-		if err := saveUpdate(root, state, p); err != nil {
+		if err := saveUpdateUnit(root, state, p, *u); err != nil {
 			return err
 		}
 	}
@@ -362,5 +401,70 @@ func safeConflictPath(name string) bool {
 }
 
 func renameNoReplace(from, to string) error {
-	return unix.Renameat2(unix.AT_FDCWD, from, unix.AT_FDCWD, to, unix.RENAME_NOREPLACE)
+	fromFD, err := openRenameParent(from)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fromFD)
+	toFD, err := openRenameParent(to)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(toFD)
+	return unix.Renameat2(fromFD, filepath.Base(from), toFD, filepath.Base(to), unix.RENAME_NOREPLACE)
+}
+
+// Resolve each parent without following symlinks, then rename relative to pinned
+// directory descriptors. A swapped nested parent must not redirect recovery.
+func openRenameParent(name string) (int, error) {
+	absolute, err := filepath.Abs(filepath.Dir(name))
+	if err != nil {
+		return -1, err
+	}
+	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	for _, part := range strings.Split(strings.TrimPrefix(absolute, "/"), "/") {
+		if part == "" {
+			continue
+		}
+		next, err := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		unix.Close(fd)
+		if err != nil {
+			return -1, err
+		}
+		fd = next
+	}
+	return fd, nil
+}
+
+func syncRetainedNodes(ctx context.Context, directory string, nodes []localNode) error {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for i := len(nodes) - 1; i >= 0; i-- {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		node := nodes[i]
+		if node.Kind == "symlink" {
+			continue
+		}
+		f, err := root.OpenFile(node.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return err
+		}
+		syncErr := f.Sync()
+		closeErr := f.Close()
+		if syncErr != nil {
+			return syncErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
 }

@@ -30,6 +30,7 @@ func terminalText(s string) string {
 
 // Explicit values always win. Only missing values are requested from a terminal.
 func askValue(value *string, label, fallback string, output io.Writer) error {
+	output = diagnostics(output)
 	if *value != "" {
 		return nil
 	}
@@ -57,6 +58,7 @@ func askValue(value *string, label, fallback string, output io.Writer) error {
 }
 
 func askChoice(value *string, label string, choices []string, output io.Writer) error {
+	output = diagnostics(output)
 	if *value != "" {
 		return nil
 	}
@@ -95,6 +97,7 @@ func projectList(server string) ([]project.StoryProject, error) {
 }
 
 func askProject(id *string, server string, output io.Writer) error {
+	output = diagnostics(output)
 	if *id != "" {
 		return nil
 	}
@@ -218,6 +221,7 @@ func printInventory(inventory fileproject.Inventory, output io.Writer) {
 }
 
 func reportInventoryProblems(inventory fileproject.Inventory, output io.Writer) {
+	output = diagnostics(output)
 	for _, problem := range inventory.Problems {
 		fmt.Fprintf(output, "Cannot include %q: %s\n", problem.Path, terminalText(problem.Reason))
 	}

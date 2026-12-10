@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/InkyQuill/open-edda/fileproject"
 )
@@ -18,12 +19,16 @@ var version = "dev"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		_, noColor := presentationArgs(os.Args[1:])
+		out := &commandOutput{Writer: os.Stderr, diagnostics: os.Stderr, noColor: noColor}
+		fmt.Fprintln(out, styled(out, "31", "Error: ")+terminalText(err.Error()))
 		os.Exit(1)
 	}
 }
 
 func run(args []string, stdout io.Writer, stderr io.Writer) error {
+	args, noColor := presentationArgs(args)
+	stdout = &commandOutput{Writer: stdout, diagnostics: stderr, noColor: noColor}
 	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
 		fmt.Fprintln(stdout, "edda "+version)
 		return nil
@@ -33,6 +38,10 @@ func run(args []string, stdout io.Writer, stderr io.Writer) error {
 		return nil
 	}
 
+	if args[0] == "help" && len(args) > 1 && (args[1] == "commands" || args[1] == "--all") {
+		printAllCommands(stdout)
+		return nil
+	}
 	if args[0] == "help" && len(args) > 1 {
 		return printCommandHelp(args[1], stdout)
 	}
@@ -109,6 +118,9 @@ func run(args []string, stdout io.Writer, stderr io.Writer) error {
 	case "conflicts":
 		root, _ := splitOptionalPath(args[1:])
 		if _, err := os.Lstat(checkoutPath(root)); err == nil {
+			if len(args) >= 2 && args[len(args)-1] == "--json" {
+				return inspectReview(root, stdout)
+			}
 			root, err := networkRoot("conflicts", args[1:])
 			if err != nil {
 				return err
@@ -135,15 +147,30 @@ func runStatus(args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("status", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	root, flagArgs := splitOptionalPath(args)
+	options := statusOptions{}
+	flags.BoolVar(&options.Offline, "offline", false, "inspect local files without contacting the server")
+	flags.BoolVar(&options.Online, "online", false, "require a successful server check")
+	flags.BoolVar(&options.JSON, "json", false, "machine-readable status")
+	flags.BoolVar(&options.Verbose, "verbose", false, "show paths and connection details")
+	flags.DurationVar(&options.Timeout, "timeout", 5*time.Second, "maximum time for the server check")
 	if err := flags.Parse(flagArgs); err != nil {
 		return err
 	}
 	if flags.NArg() > 0 {
-		root = flags.Arg(0)
+		return errors.New("status accepts one folder before its options")
+	}
+	if options.Offline && options.Online {
+		return errors.New("choose either --offline or --online")
+	}
+	if options.Timeout <= 0 {
+		return errors.New("--timeout must be greater than zero")
 	}
 
 	if _, err := os.Lstat(checkoutPath(root)); err == nil {
-		return runNetworkStatus(root, stdout)
+		return runNetworkStatus(root, stdout, options)
+	}
+	if options.JSON || options.Online {
+		return errors.New("--json and --online require a connected project; use edda attach first")
 	}
 	layout, err := fileproject.Scan(root)
 	if err != nil {
@@ -599,43 +626,22 @@ func runRestore(args []string, stdout io.Writer) error {
 }
 
 func printUsage(output io.Writer) {
-	fmt.Fprintln(output, `Edda — keep local project folders in sync with your server.
-
-Upload an existing local project:
-  edda login
-  edda send ./my-book
-  The first send offers to create a project or select an existing one.
-  Later, use the same command to send your changes.
-
-Download and work with a server project:
-  edda projects               List your projects
-  edda get                   Choose a project and a new destination folder
-  edda status ./my-book      Inspect local changes (offline)
-  edda send ./my-book        Upload changes
-  edda take ./my-book        Receive and merge server changes
-
-Other project commands:
-  create      Create an empty project on the server
-  attach      Connect a local folder to an existing project without uploading
-  import      Upload into an empty project and connect the local folder
-  history     List saved versions
-  restore     Restore a saved version
-  conflicts   List conflicts
-  resolve     Choose a conflict resolution
-  move        Move a file while preserving its identity
-  rm          Stop tracking a path while keeping local files
-  logout      Remove the saved login
-
-Server administration: backup, verify-backup, restore-backup
-Local prototype tools: init, ids sync, save, checkpoint, files, diff
-  Local prototype tools do not connect or upload your folder.
-
-Run edda COMMAND --help (or edda help COMMAND) for options and examples.
-In a terminal, missing required values are requested; explicit arguments skip
-prompts. Optional settings retain defaults. Folder defaults to the current directory
-where applicable; connected commands find .edda in parent directories.
-Scripts must supply required values. JSON is opt-in via --json
-on projects, create, history and import. Login is shared across commands.`)
+	heading(output, "Edda — your writing, here and on your server")
+	fmt.Fprintln(output)
+	heading(output, "Everyday commands")
+	fmt.Fprintln(output, `  edda status       See local and server changes
+  edda send         Upload your changes
+  edda take         Receive server changes
+  edda history      Browse saved versions`)
+	fmt.Fprintln(output)
+	heading(output, "Get started")
+	fmt.Fprintln(output, `  edda login        Connect to your server
+  edda send FOLDER   Upload an existing folder
+  edda get          Download a project into a new folder`)
+	fmt.Fprintln(output)
+	fmt.Fprintln(output, styled(output, "2", `Run commands inside your project, or add its folder path.
+More commands: edda help commands
+Help: edda COMMAND --help     Disable colors: --no-color`))
 }
 
 func splitOptionalPath(args []string) (string, []string) {

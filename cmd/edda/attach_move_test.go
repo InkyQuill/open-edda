@@ -119,6 +119,21 @@ func TestHistoryRestoreRetainsDirtyWorkAndRetries(t *testing.T) {
 	if first != second {
 		t.Fatal("restore retry created duplicate version")
 	}
+	var receipt struct {
+		Schema         int    `json:"schema_version"`
+		Project        string `json:"project"`
+		Base           string `json:"base_version"`
+		Target         string `json:"target_version"`
+		Published      string `json:"published_version"`
+		LocalUnchanged bool   `json:"local_unchanged"`
+	}
+	current, err := readCheckout(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(runSyncTest(t, "restore", a, "--version", before.Base.ID, "--json")), &receipt); err != nil || receipt.Schema != 1 || receipt.Project != current.Base.ProjectID || receipt.Base != current.Base.ID || receipt.Target != before.Base.ID || receipt.Published == "" || !receipt.LocalUnchanged {
+		t.Fatalf("invalid restoration receipt: %+v, %v", receipt, err)
+	}
 	assertUpdateFile(t, a, "notes.md", "unsent local notes")
 	runSyncTest(t, "take", a)
 	assertUpdateFile(t, a, "chapter.md", "base chapter")

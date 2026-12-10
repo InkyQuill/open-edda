@@ -75,6 +75,7 @@ func runNetworkRestore(args []string, output io.Writer) error {
 	root, rest := splitOptionalPath(args)
 	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	machine := flags.Bool("json", false, "output verified restoration receipt")
 	target := flags.String("version", "", "version ID to restore")
 	if err := flags.Parse(rest); err != nil {
 		return err
@@ -139,6 +140,9 @@ func runNetworkRestore(args []string, output io.Writer) error {
 	}
 	if receipt.ProjectID != state.Base.ProjectID || receipt.ParentID != state.Base.ID || !sameFiles(receipt.Entries, v.Entries) {
 		return errors.New("restore receipt mismatch")
+	}
+	if *machine {
+		return json.NewEncoder(output).Encode(map[string]any{"schema_version": 1, "project": receipt.ProjectID, "base_version": state.Base.ID, "target_version": v.ID, "published_version": receipt.ID, "local_unchanged": true})
 	}
 	fmt.Fprintf(output, "Restored on server as %s. Local work is unchanged; run take to reconcile it.\n", receipt.ID)
 	return nil

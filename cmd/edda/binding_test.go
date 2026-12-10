@@ -27,7 +27,7 @@ func TestImportedFolderTracksRemoteFromNestedDirectory(t *testing.T) {
 		t.Fatal("lost import exclusions")
 	}
 	t.Chdir(nested)
-	if output := runSyncTest(t, "status"); !strings.Contains(output, id) {
+	if output := runSyncTest(t, "status", "--verbose"); !strings.Contains(output, id) {
 		t.Fatal(output)
 	}
 	if err := os.WriteFile("new.md", []byte("chapter"), 0600); err != nil {
@@ -52,7 +52,7 @@ func TestImportedFolderTracksRemoteFromNestedDirectory(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(moved) })
 	t.Chdir(filepath.Join(moved, "chapters", "one"))
-	if output := runSyncTest(t, "status"); !strings.Contains(output, id) {
+	if output := runSyncTest(t, "status", "--verbose"); !strings.Contains(output, id) {
 		t.Fatal("moved folder lost binding", output)
 	}
 }

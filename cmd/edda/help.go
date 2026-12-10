@@ -46,7 +46,7 @@ Only missing SHA-256 contents are uploaded. Progress shows stages, counts and by
 Select a project from the list if --project is omitted. Then use edda send FOLDER.
 A nonempty remote must match the local files exactly. --exclude is repeatable.`,
 	"get": `Download a server project into a NEW local folder.
-  edda get [NEW_DIRECTORY] [--project ID] [--server URL] [--version ID]
+  edda get [NEW_DIRECTORY] [--project ID] [--server URL] [--version ID] [--quiet]
 Missing destination and project are requested. Existing folders are never replaced.
 --version selects a historical version; the default is the current version.`,
 	"take": `Bring server changes into a connected local folder.
@@ -56,17 +56,25 @@ Run take again after resolving them. --restart rebuilds an unapplied update plan
 when local files have changed; recovery snapshots are retained.
 Verified local contents are reused by SHA-256; only missing contents are downloaded.
 Progress shows stages, counts and bytes; --quiet hides progress.`,
-	"status": `Show local project state, pending operations and unsent changes.
-  edda status [FOLDER]
-This works offline and does not check for new server changes.`,
+	"status": `See what changed locally and on your server. No files are downloaded or updated.
+  edda status [FOLDER] [--verbose] [--json]
+  edda status [FOLDER] --offline
+  edda status [FOLDER] --online [--timeout 5s]
+
+By default, checks the server with a 5-second timeout. If unavailable, shows
+local changes and clearly marks server state as unknown.
+--offline skips the server. --online fails if the server cannot be checked.
+--verbose lists changed paths, exclusions and connection details.
+--json returns schema-versioned data; diagnostics go to stderr.`,
 	"history": `List versions of a connected project or checkpoints of a local prototype.
   edda history [FOLDER] [--cursor ID] [--json]
   edda history [FOLDER] --id FILE_ID
 --cursor requests older server versions. --id filters local checkpoint history.`,
 	"restore": `Restore a saved version. Omitted version/checkpoint is requested.
-  edda restore [FOLDER] [--version ID]
+  edda restore [FOLDER] [--version ID] [--json]
 For connected folders, publishes the chosen version on the server; use edda take
 next to reconcile local files. Run edda history to inspect available versions.
+--json returns a verified schema-versioned publication receipt for connected folders.
   edda restore [LOCAL_FOLDER] [--checkpoint ID]
 For local prototypes, restores a checkpoint directly into local files.`,
 	"conflicts": `Show unresolved conflicts and recovery information.
@@ -127,7 +135,7 @@ func printCommandHelp(command string, output io.Writer) error {
 	if !ok {
 		return fmt.Errorf("unknown command %q", command)
 	}
-	fmt.Fprintf(output, "%s\n\nIn a terminal, missing required values are requested. Explicit arguments skip\nprompts. Optional settings keep their defaults. Connected project commands find .edda in\nparent directories. Ctrl+C cancels input.\n", text)
+	fmt.Fprintf(output, "%s\n\nUse --no-color or NO_COLOR to disable colors. Progress goes to stderr.\n", text)
 	return nil
 }
 
@@ -203,4 +211,15 @@ func findProjectRoot(start string) (string, error) {
 		}
 		root = parent
 	}
+}
+
+func printAllCommands(output io.Writer) {
+	heading(output, "Project commands")
+	for _, name := range []string{"login", "logout", "projects", "create", "attach", "get", "status", "send", "take", "history", "restore", "conflicts", "resolve", "move", "rm", "import"} {
+		description := strings.Split(commandHelp[name], "\n")[0]
+		fmt.Fprintf(output, "  %-12s %s\n", name, description)
+	}
+	fmt.Fprintln(output, "\nServer administration: backup, verify-backup, restore-backup")
+	fmt.Fprintln(output, "Local prototype tools: init, ids, save, checkpoint, files, diff")
+	fmt.Fprintln(output, "\nRun edda COMMAND --help for options and examples.")
 }

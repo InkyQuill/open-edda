@@ -48,3 +48,20 @@ func TestSyncProgressWhileWaitingAndQuiet(t *testing.T) {
 		t.Fatalf("quiet emitted progress: %s", &quiet)
 	}
 }
+
+func TestProgressDoesNotRepeatTransitionsOrCompletion(t *testing.T) {
+	var output bytes.Buffer
+	ctx, _, finish := observeSync(context.Background(), &output, false)
+	syncPhase(ctx, "Checking remote manifest")
+	syncPhase(ctx, "Scanning local digests")
+	p := fileproject.Progress{Phase: "Preparing incoming changes", Done: 1, Total: 1, Bytes: 12}
+	fileproject.ReportProgress(ctx, p)
+	fileproject.ReportProgress(ctx, p)
+	syncPhase(ctx, "Applying changed paths")
+	finish()
+	for _, phase := range []string{"Checking remote manifest", "Scanning local digests", "Preparing incoming changes", "Applying changed paths"} {
+		if strings.Count(output.String(), phase) != 1 {
+			t.Fatalf("duplicate phase %q: %s", phase, &output)
+		}
+	}
+}

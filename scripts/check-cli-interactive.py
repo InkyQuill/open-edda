@@ -5,6 +5,10 @@ Usage: python3 scripts/check-cli-interactive.py CLI_BINARY SERVER_BINARY
 Only temporary folders, credentials and a localhost server are used.
 """
 import errno
+import fcntl
+import re
+import struct
+import termios
 import json
 import os
 from pathlib import Path
@@ -83,6 +87,38 @@ def dialogue(env, args, steps, cwd=None, ok=True):
             except ProcessLookupError:
                 pass
             os.waitpid(pid, 0)
+
+
+def terminal_command(env, args, columns=80):
+    """Real TTY output with explicit dimensions; no input prompts are expected."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, columns, 0, 0))
+    process = subprocess.Popen([CLI, *map(str, args)], env=env,
+                               stdin=subprocess.DEVNULL, stdout=slave, stderr=slave)
+    os.close(slave)
+    captured = bytearray()
+    deadline = time.monotonic() + 15
+    try:
+        while time.monotonic() < deadline:
+            if select.select([master], [], [], .1)[0]:
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError as exc:
+                    if exc.errno == errno.EIO:
+                        break
+                    raise
+                if not chunk:
+                    break
+                captured.extend(chunk)
+        else:
+            raise AssertionError("TTY command timed out")
+        assert process.wait(timeout=2) == 0, captured
+        return captured.decode()
+    finally:
+        os.close(master)
+        if process.poll() is None:
+            process.kill()
+            process.wait()
 
 
 with tempfile.TemporaryDirectory(prefix="edda-cli-acceptance-") as directory:
@@ -180,7 +216,7 @@ with tempfile.TemporaryDirectory(prefix="edda-cli-acceptance-") as directory:
             assert (oneoff / ".edda" / "checkout.json").exists()
             nested = oneoff / "nested" / "inside"
             nested.mkdir(parents=True)
-            assert one_id in dialogue(env, ["status"], [], cwd=nested)
+            assert one_id in dialogue(env, ["status", "--verbose"], [], cwd=nested)
             dialogue(env, ["send"], [], cwd=nested)
             dialogue(env, ["take"], [], cwd=nested)
             assert not (nested / ".edda").exists()
@@ -230,10 +266,37 @@ with tempfile.TemporaryDirectory(prefix="edda-cli-acceptance-") as directory:
                          "ids save checkpoint files diff").split():
                 assert "edda " in command(env, name, "--help")
                 assert command(env, "help", name) == command(env, name, "--help")
+            # Presentation must work in a real terminal and stay clean in pipes.
+            terminal_env = dict(env, TERM="xterm-256color")
+            terminal_env.pop("NO_COLOR", None)
+            terminal_env.pop("COLOR", None)
+            tty_help = terminal_command(terminal_env, [])
+            assert "\x1b[1m" in tty_help
+            assert "\x1b" not in terminal_command(terminal_env, ["--no-color"])
+            assert "\x1b" not in terminal_command(dict(terminal_env, NO_COLOR="1"), [])
+            assert "\x1b" not in terminal_command(dict(terminal_env, TERM="dumb"), [])
+            tty_status = terminal_command(terminal_env, ["status", source], columns=48)
+            assert "\r\x1b[2K" in tty_status, tty_status
+            assert "Project status" in tty_status
+            plain_status = command(terminal_env, "status", source)
+            assert "\x1b" not in plain_status and "Scanning" not in plain_status
+            online = json.loads(command(terminal_env, "status", source, "--json"))
+            assert online["schema_version"] == 1 and online["remote"]["state"] == "checked"
+            offline = json.loads(command(terminal_env, "status", source, "--offline", "--json"))
+            assert offline["remote"]["state"] == "offline"
+            # Exercise a bounded progress bar, then ensure the final result
+            # survives clearing the transient line.
+            (other / "tty-change.md").write_text("new remote content")
+            command(env, "take", other)
+            command(env, "send", other)
+            tty_take = terminal_command(terminal_env, ["take", source], columns=80)
+            assert re.search(r"\[[#-]{12}\]", tty_take), tty_take
+            assert "Server changes received." in tty_take, tty_take
+            assert (source / "tty-change.md").read_text() == "new remote content"
             command(env, "logout")
             print("PASS: real server + terminal login; first send; project selection; get; status; move; "
                   "send/take; conflicts/resolve; history/restore; create/attach/import; human/JSON output; "
-                  "exclusion preservation; cancellation; backup/verify/restore; local prototype workflows; all command help; logout")
+                  "exclusion preservation; cancellation; backup/verify/restore; local prototype workflows; all command help; TTY colors/progress, NO_COLOR, narrow terminals, plain pipes and status JSON; logout")
         finally:
             server.terminate()
             server.wait(timeout=5)

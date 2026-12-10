@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,14 +16,16 @@ import (
 )
 
 type updatePlan struct {
-	Before    checkout               `json:"before"`
-	Remote    project.ProjectVersion `json:"remote"`
-	Local     fileproject.Inventory  `json:"local"`
-	Snapshot  []localNode            `json:"snapshot"`
-	Conflicts []string               `json:"conflicts"`
-	Choices   map[string]string      `json:"choices"`
-	Phase     string                 `json:"phase"`
-	Units     []updateUnit           `json:"units,omitempty"`
+	Incremental bool                   `json:"incremental,omitempty"`
+	ReviewOnly  bool                   `json:"reviewOnly,omitempty"`
+	Before      checkout               `json:"before"`
+	Remote      project.ProjectVersion `json:"remote"`
+	Local       fileproject.Inventory  `json:"local"`
+	Snapshot    []localNode            `json:"snapshot"`
+	Conflicts   []string               `json:"conflicts"`
+	Choices     map[string]string      `json:"choices"`
+	Phase       string                 `json:"phase"`
+	Units       []updateUnit           `json:"units,omitempty"`
 }
 type updateUnit struct {
 	Name  string `json:"name"`
@@ -66,14 +69,36 @@ func loadUpdate(root string, state checkout) (updatePlan, error) {
 		}
 	}
 	for _, unit := range p.Units {
-		if unit.Name == "." || unit.Name == ".edda" || !validUpdateName(unit.Name) {
+		if unit.Name == "." || unit.Name == ".edda" || !validUpdatePath(unit.Name) {
 			return p, errors.New("invalid update journal path")
 		}
 	}
+	if p.Incremental && (p.Phase == "applying" || p.Phase == "committed" || p.Phase == "rolled-back") {
+		for i := range p.Units {
+			data, err := os.ReadFile(unitJournalPath(root, state, p.Units[i].Name))
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return p, err
+			}
+			var unit updateUnit
+			if err := json.Unmarshal(data, &unit); err != nil {
+				return p, err
+			}
+			original := p.Units[i]
+			if unit.Name != original.Name || unit.Old != original.Old || unit.New != original.New {
+				return p, errors.New("invalid update unit journal")
+			}
+			switch unit.Phase {
+			case "moving", "backed-up", "installed", "restoring", "restored":
+			default:
+				return p, errors.New("invalid update unit phase")
+			}
+			p.Units[i] = unit
+		}
+	}
 	return p, nil
-}
-func validUpdateName(name string) bool {
-	return name != "" && name != ".." && !strings.ContainsAny(name, "/\\")
 }
 func saveUpdate(root string, state checkout, p updatePlan) error {
 	return writePrivateJSON(planPath(root, state), p)
@@ -185,4 +210,26 @@ func mergeSelection(p updatePlan) (map[string]string, []string, error) {
 		return nil, nil, fmt.Errorf("chosen tree is invalid: %w", err)
 	}
 	return sources, nil, nil
+}
+
+// Journal units may now be individual nested files. Reserved roots and traversal
+// remain forbidden, including when reading journals written by an older CLI.
+func validUpdatePath(name string) bool {
+	if !safeConflictPath(name) || name == "." || strings.Contains(name, "\\") {
+		return false
+	}
+	return !localOnlySnapshotRoot(strings.Split(name, "/")[0])
+}
+
+// Per-path journal records keep a one-file update independent of manifest size
+// during application. Each atomic, synced record precedes its filesystem move.
+func unitJournalPath(root string, state checkout, name string) string {
+	digest := sha256.Sum256([]byte(name))
+	return filepath.Join(root, ".edda", state.Update, "journal", fmt.Sprintf("%x.json", digest))
+}
+func saveUpdateUnit(root string, state checkout, p updatePlan, u updateUnit) error {
+	if !p.Incremental {
+		return saveUpdate(root, state, p)
+	}
+	return writePrivateJSON(unitJournalPath(root, state, u.Name), u)
 }

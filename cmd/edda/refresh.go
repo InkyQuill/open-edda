@@ -50,7 +50,7 @@ func refreshSavedAccess(ctx context.Context, server, token string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	unlock, err := lockSession()
+	unlock, err := lockSessionContext(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -98,7 +98,9 @@ func refreshSavedAccess(ctx context.Context, server, token string) (string, erro
 	return result.Token, nil
 }
 
-func lockSession() (func(), error) {
+func lockSession() (func(), error) { return lockSessionContext(context.Background()) }
+
+func lockSessionContext(ctx context.Context) (func(), error) {
 	path, err := connectionPath()
 	if err != nil {
 		return nil, err
@@ -110,9 +112,27 @@ func lockSession() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		lock.Close()
-		return nil, err
+	for {
+		if err := ctx.Err(); err != nil {
+			lock.Close()
+			return nil, err
+		}
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN {
+			lock.Close()
+			return nil, err
+		}
+		timer := time.NewTimer(20 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			lock.Close()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
 	}
 	return func() { syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); lock.Close() }, nil
 }

@@ -51,6 +51,7 @@ func ScanInventory(ctx context.Context, directory string, exclusions []string, t
 		return result, err
 	}
 	defer root.Close()
+	index := OpenDigestIndex(abs)
 	rules, err := readIgnoreRules(root)
 	if err != nil {
 		return result, err
@@ -110,20 +111,25 @@ func ScanInventory(ctx context.Context, directory string, exclusions []string, t
 			if err != nil {
 				return err
 			}
-			hash := sha256.New()
-			n, copyErr := io.Copy(hash, io.LimitReader(inventoryReader{ctx, file}, (64<<20)+1))
+			info, err := file.Stat()
+			if err != nil {
+				file.Close()
+				return err
+			}
+			if info.Size() > 64<<20 {
+				file.Close()
+				return fmt.Errorf("file %q exceeds 64 MiB", name)
+			}
+			digest, n, _, hashErr := index.Hash(ctx, name, file)
 			closeErr := file.Close()
-			if copyErr != nil {
-				return copyErr
+			if hashErr != nil {
+				return hashErr
 			}
 			if closeErr != nil {
 				return closeErr
 			}
-			if n > 64<<20 {
-				return fmt.Errorf("file %q exceeds 64 MiB", name)
-			}
 			item.Kind = "file"
-			item.SHA256 = hex.EncodeToString(hash.Sum(nil))
+			item.SHA256 = digest
 			item.Bytes = n
 			result.Bytes += n
 			if result.Bytes > 1<<30 {
@@ -141,6 +147,7 @@ func ScanInventory(ctx context.Context, directory string, exclusions []string, t
 	if err := project.ValidateTree(result.Entries); err != nil {
 		result.Problems = append(result.Problems, InventoryNotice{Reason: err.Error()})
 	}
+	index.Save()
 	return result, nil
 }
 

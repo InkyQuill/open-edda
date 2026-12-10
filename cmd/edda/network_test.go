@@ -79,6 +79,9 @@ func TestGetSendTwoCopiesAndWebConflict(t *testing.T) {
 	after := snapshotFiles(t, b)
 	delete(after, ".edda/sync.lock")
 	delete(before, ".edda/sync.lock")
+	// The disposable digest index may refresh even when publication is refused.
+	delete(after, ".edda/index.json")
+	delete(before, ".edda/index.json")
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("conflict changed local work")
 	}

@@ -24,6 +24,7 @@ import (
 func runNetworkGet(args []string, output io.Writer) error {
 	flags := flag.NewFlagSet("get", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	quiet := flags.Bool("quiet", false, "hide progress")
 	destination, flagArgs := splitOptionalPath(args)
 	server := flags.String("server", "", "server override")
 	id := flags.String("project", "", "project ID")
@@ -56,6 +57,9 @@ func runNetworkGet(args []string, output io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	ctx, output, finish := observeSync(ctx, output, *quiet)
+	defer finish()
+	syncPhase(ctx, "Checking server version")
 	version, err := client.version(ctx, "versions/"+url.PathEscape(*versionID))
 	if err != nil {
 		return err
@@ -76,7 +80,9 @@ func runNetworkGet(args []string, output io.Writer) error {
 	if err = syncDirectory(filepath.Dir(absolute)); err != nil {
 		return err
 	}
-	fmt.Fprintf(output, "Downloaded version %s to %s.\n", version.ID, absolute)
+	heading(output, styled(output, "32", "Project downloaded."))
+	statusLine(output, "Folder", terminalText(absolute))
+	fmt.Fprintln(output, "Next: open the folder and run edda status.")
 	return nil
 }
 
@@ -91,41 +97,6 @@ func networkRoot(command string, args []string) (string, error) {
 		return "", fmt.Errorf("%s accepts one checkout directory", command)
 	}
 	return filepath.Abs(root)
-}
-func runNetworkStatus(root string, output io.Writer) error {
-	state, err := readCheckout(root)
-	if err != nil {
-		return err
-	}
-	inventory, err := fileproject.ScanInventory(context.Background(), root, state.localExclusions(), state.Base.Entries, state.Identity)
-	if err != nil {
-		return err
-	}
-	reportSyncExclusions(inventory, output)
-	fmt.Fprintf(output, "Server: %s\nProject: %s\nBase version: %s\n", state.Server, state.Base.ProjectID, state.Base.ID)
-	for _, name := range state.Untracked {
-		fmt.Fprintf(output, "Local only (edda rm): %q\n", name)
-	}
-	if state.Move != nil {
-		fmt.Fprintln(output, "Unfinished move; run edda move CHECKOUT to recover.")
-	}
-	if state.Update != "" {
-		fmt.Fprintf(output, "Prepared update: %s; run edda conflicts or take to resolve/recover.\n", state.Update)
-	}
-	if state.Pending != nil {
-		fmt.Fprintf(output, "Pending send: %s (retry edda send to check the receipt)\n", state.Pending.Operation)
-	}
-	if len(inventory.Problems) > 0 {
-		reportInventoryProblems(inventory, output)
-		return errors.New("unsupported local entries")
-	}
-	if sameFiles(inventory.Entries, state.Base.Entries) {
-		fmt.Fprintln(output, "No local changes against the downloaded/acknowledged version.")
-	} else {
-		fmt.Fprintln(output, "Local changes are not sent.")
-	}
-	fmt.Fprintln(output, "Remote head was not checked (offline status).")
-	return nil
 }
 func runNetworkSend(args []string, output io.Writer) error {
 	root, rest := splitOptionalPath(args)
@@ -200,7 +171,6 @@ func runNetworkSend(args []string, output io.Writer) error {
 			reportInventoryProblems(inventory, output)
 			return errors.New("resolve unsupported local entries before sending")
 		}
-		reportSyncExclusions(inventory, output)
 		syncPhase(ctx, "Checking remote manifest")
 		head, err := client.version(ctx, "versions/current")
 		if err != nil {
@@ -351,13 +321,15 @@ func acknowledgeSend(root string, state checkout, receipt project.ProjectVersion
 		return err
 	}
 	if err := os.RemoveAll(filepath.Join(root, ".edda", directory)); err != nil {
-		fmt.Fprintln(output, "Sent; old staging could not be removed.")
+		fmt.Fprintln(diagnostics(output), "Warning: upload succeeded, but old staging could not be removed.")
 	}
-	fmt.Fprintf(output, "Acknowledged version %s. Any edits made after staging remain local; check edda status.\n", receipt.ID)
+	heading(output, styled(output, "32", "Changes uploaded."))
+	fmt.Fprintln(output, "Edits made during the upload remain local. Check them with edda status.")
 	return nil
 }
 
 func reportSyncExclusions(inventory fileproject.Inventory, output io.Writer) {
+	output = diagnostics(output)
 	if len(inventory.Excluded) > 0 {
 		fmt.Fprintf(output, "Excluded %d paths/subtrees (.eddaignore, defaults and --exclude). Use edda import --dry-run --verbose to list them.\n", len(inventory.Excluded))
 	}

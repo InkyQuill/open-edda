@@ -169,6 +169,10 @@ type objectReuse struct {
 }
 
 func downloadCheckout(ctx context.Context, client *importClient, version project.ProjectVersion, root, server string, reuse ...objectReuse) error {
+	return prepareCheckout(ctx, client, version, root, server, "Preparing checkout files", reuse...)
+}
+
+func prepareCheckout(ctx context.Context, client *importClient, version project.ProjectVersion, root, server, phase string, reuse ...objectReuse) error {
 	if err := validateCheckoutTree(version.Entries); err != nil {
 		return err
 	}
@@ -185,7 +189,7 @@ func downloadCheckout(ctx context.Context, client *importClient, version project
 			total++
 		}
 	}
-	fileproject.ReportProgress(ctx, fileproject.Progress{Phase: "Preparing version files", Total: total})
+	fileproject.ReportProgress(ctx, fileproject.Progress{Phase: phase, Total: total})
 	// The destination is a private, newly created directory, never an author tree.
 	directories := []string{}
 	for _, entry := range version.Entries {
@@ -240,7 +244,7 @@ func downloadCheckout(ctx context.Context, client *importClient, version project
 			if !reused {
 				transferred += int64(n)
 			}
-			fileproject.ReportProgress(ctx, fileproject.Progress{Phase: "Preparing version files", Done: done, Total: total, Bytes: transferred, Path: entry.Path})
+			fileproject.ReportProgress(ctx, fileproject.Progress{Phase: phase, Done: done, Total: total, Bytes: transferred, Path: entry.Path})
 		}}
 		n, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(&updateReader{ctx: ctx, reader: reader}, entry.Bytes+1))
 		source.Close()
@@ -259,7 +263,7 @@ func downloadCheckout(ctx context.Context, client *importClient, version project
 		}
 		downloaded.Paths[entry.SHA256] = entry.Path
 		done++
-		fileproject.ReportProgress(ctx, fileproject.Progress{Phase: "Preparing version files", Done: done, Total: total, Bytes: transferred, Path: entry.Path})
+		fileproject.ReportProgress(ctx, fileproject.Progress{Phase: phase, Done: done, Total: total, Bytes: transferred, Path: entry.Path})
 	}
 	if err := os.Mkdir(filepath.Join(root, ".edda"), 0700); err != nil {
 		return err

@@ -363,6 +363,7 @@ func revokeSavedSession(c connection) error {
 
 // Read one line without buffering ahead into the subsequent hidden password.
 func promptLine(input io.Reader, output io.Writer, prompt string) (string, error) {
+	output = diagnostics(output)
 	if _, err := fmt.Fprint(output, prompt); err != nil {
 		return "", err
 	}
@@ -384,6 +385,7 @@ func promptLine(input io.Reader, output io.Writer, prompt string) (string, error
 }
 
 func loginPassword(input *os.File, output io.Writer) ([]byte, error) {
+	output = diagnostics(output)
 	fd := int(input.Fd())
 	state, err := term.MakeRaw(fd)
 	if err != nil {

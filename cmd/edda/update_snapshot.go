@@ -32,8 +32,13 @@ func localSnapshot(ctx context.Context, source, destination string, only ...stri
 	if destination != "" {
 		phase = "Saving recovery snapshot"
 	}
+	return localSnapshotPhase(ctx, source, destination, phase, only...)
+}
+
+func localSnapshotPhase(ctx context.Context, source, destination, phase string, only ...string) ([]localNode, error) {
 	fileproject.ReportProgress(ctx, fileproject.Progress{Phase: phase})
 	var processedBytes int64
+	index := fileproject.OpenDigestIndex(source)
 	nodes := []localNode{}
 	root, err := os.OpenRoot(source)
 	if err != nil {
@@ -50,7 +55,10 @@ func localSnapshot(ctx context.Context, source, destination string, only ...stri
 		if name == "." {
 			return nil
 		}
-		if len(only) > 0 && strings.Split(name, "/")[0] != only[0] {
+		if len(only) > 0 && only[0] != "*" && name != only[0] && !strings.HasPrefix(name, only[0]+"/") {
+			if strings.HasPrefix(only[0], name+"/") && entry.IsDir() {
+				return nil
+			}
 			if entry.IsDir() {
 				return fs.SkipDir
 			}
@@ -104,6 +112,19 @@ func localSnapshot(ctx context.Context, source, destination string, only ...stri
 			if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 				file.Close()
 				return fmt.Errorf("local file changed during snapshot: %q", name)
+			}
+			if destination == "" && len(only) == 0 {
+				digest, n, _, hashErr := index.Hash(ctx, name, file)
+				closeErr := file.Close()
+				if hashErr != nil {
+					return hashErr
+				}
+				if closeErr != nil {
+					return closeErr
+				}
+				node.Hash = digest
+				processedBytes += n
+				break
 			}
 			hash := sha256.New()
 			var writer io.Writer = hash
@@ -160,6 +181,9 @@ func localSnapshot(ctx context.Context, source, destination string, only ...stri
 		if err := syncDirectory(destination); err != nil {
 			return nil, err
 		}
+	}
+	if destination == "" && len(only) == 0 {
+		index.Save()
 	}
 	return nodes, nil
 }
