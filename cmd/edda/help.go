@@ -125,7 +125,10 @@ In a terminal an omitted note is requested. Nothing is uploaded.`,
 	"files": `List files and stable IDs in a local prototype.
   edda files [FOLDER]
 Not used in connected folders.`,
-	"diff": `Compare a local prototype checkpoint with another checkpoint or current files.
+	"diff": `Compare saved server versions or local prototype checkpoints.
+  edda diff CHECKOUT --from VERSION --to VERSION [--entry ID] --json
+For connected folders, diff is read-only. Add --entry to read UTF-8 content (up to 1 MiB per side).
+
   edda diff [FOLDER] [--from ID] [--to ID]
 The source checkpoint is requested if omitted. Without --to, compare current files.`,
 }
@@ -215,11 +218,11 @@ func findProjectRoot(start string) (string, error) {
 
 func printAllCommands(output io.Writer) {
 	heading(output, "Project commands")
-	for _, name := range []string{"login", "logout", "projects", "create", "attach", "get", "status", "send", "take", "history", "restore", "conflicts", "resolve", "move", "rm", "import"} {
+	for _, name := range []string{"login", "logout", "projects", "create", "attach", "get", "status", "send", "take", "history", "diff", "restore", "conflicts", "resolve", "move", "rm", "import"} {
 		description := strings.Split(commandHelp[name], "\n")[0]
 		fmt.Fprintf(output, "  %-12s %s\n", name, description)
 	}
 	fmt.Fprintln(output, "\nServer administration: backup, verify-backup, restore-backup")
-	fmt.Fprintln(output, "Local prototype tools: init, ids, save, checkpoint, files, diff")
+	fmt.Fprintln(output, "Local prototype tools: init, ids, save, checkpoint, files")
 	fmt.Fprintln(output, "\nRun edda COMMAND --help for options and examples.")
 }

@@ -55,7 +55,7 @@ func run(args []string, stdout io.Writer, stderr io.Writer) error {
 	args = append([]string{args[0]}, prepared...)
 
 	switch args[0] {
-	case "init", "ids", "save", "checkpoint", "files", "diff":
+	case "init", "ids", "save", "checkpoint", "files":
 		root, _ := splitOptionalPath(args[1:])
 		if _, err := os.Lstat(checkoutPath(root)); err == nil {
 			return errors.New("prototype snapshot command is not available in a network checkout; use status, send, take or history")
@@ -108,6 +108,10 @@ func run(args []string, stdout io.Writer, stderr io.Writer) error {
 	case "files":
 		return runFiles(args[1:], stdout)
 	case "diff":
+		root, _ := splitOptionalPath(args[1:])
+		if _, err := os.Lstat(checkoutPath(root)); err == nil {
+			return runNetworkDiff(args[1:], stdout)
+		}
 		return runDiff(args[1:], stdout)
 	case "restore":
 		root, _ := splitOptionalPath(args[1:])

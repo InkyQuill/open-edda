@@ -4,6 +4,13 @@ Open Edda is a self-hosted web workspace and versioned project repository for wr
 
 **Current status:** pre-v1. New browser projects support flexible file/folder trees, versioned text saves and downloads. CLI folder import into an empty project preserves flexible paths and exact bytes. The CLI supports project creation, existing-folder attachment, get/send/take, identity-preserving moves, history/restore and explicit conflicts. The web file UI supports import, rename/delete and version history/restore. Docker and verified online backups are available; see [deployment](docs/architecture/deployment-and-backup.md). Open Edda is in development with no old deployed projects; legacy migration/backward compatibility are not delivery requirements. `get` installs a verified project into a new directory; `send` publishes a staged version with retry receipts. `take` combines independent file changes and retains both sides of conflicts. Earlier prototype snapshot commands do not participate in the network checkout protocol. See [CLI synchronization](docs/architecture/cli-sync.md).
 
+Use `edda diff CHECKOUT --from VERSION --to VERSION --json` to list files in two
+saved versions, matched by stable entry ID. Add `--entry ID` to read both file
+sides, with absent files represented by null and binary or oversized files
+reported explicitly. Text must be UTF-8 without NUL and is limited to 1 MiB per side.
+The command uses authenticated GET requests, does not read working files, and
+does not publish, restore, or create a recovery snapshot.
+
 The immediate priority is projects and local-computer synchronization, then Pocket Editor. Web Galley Desk/Timeline Helper capabilities and local-agent skill parity follow later. See the [verified audit](docs/audit/2026-10-06-project-direction.md), [roadmap](docs/roadmap.md) and [delivery plan](docs/plans/2026-10-06-projects-and-sync.md).
 
 The flat CWS project format is the structural reference, with support for nested book folders and preservation of existing directory trees. CWS installation and integration skills are optional. Distribution uses a Docker image with data on a volume or Kubernetes PVC; [ADR 0015](docs/adr/0015-storage-and-container-deployment.md) compares storage options and recommends immutable files plus transactional SQLite version metadata. Container build and volume/PVC instructions are in [deployment and backup](docs/architecture/deployment-and-backup.md).
