@@ -9,6 +9,29 @@ import (
 	"strings"
 )
 
+const (
+	pocketSpine          = ".spine"
+	pocketLegacyManifest = ".pocket-editor.json"
+)
+
+func pocketManifest(entries []TreeEntry, root string) TreeEntry {
+	var legacy TreeEntry
+	spinePath := path.Join(root, pocketSpine)
+	legacyPath := path.Join(root, pocketLegacyManifest)
+	for _, entry := range entries {
+		if entry.Kind != "file" {
+			continue
+		}
+		switch entry.Path {
+		case spinePath:
+			return entry
+		case legacyPath:
+			legacy = entry
+		}
+	}
+	return legacy
+}
+
 type PocketBookChapter struct {
 	ID    string  `json:"id"`
 	Path  string  `json:"path"`
@@ -41,7 +64,7 @@ func (s *VersionStore) ChangePocketBook(ctx context.Context, author, project str
 			manifest = e
 		}
 	}
-	if manifest.Kind != "file" || path.Base(manifest.Path) != ".pocket-editor.json" {
+	if manifest.Kind != "file" || pocketManifest(v.Entries, path.Dir(manifest.Path)).ID != manifest.ID {
 		return ProjectVersion{}, pocketInvalid("select a book manifest")
 	}
 	data, err := s.pocketBytes(ctx, author, project, v, manifest)

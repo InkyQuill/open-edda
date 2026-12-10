@@ -21,7 +21,7 @@ func (s *VersionStore) startPocket(ctx context.Context, author, project string, 
 	if err != nil {
 		return ProjectVersion{}, err
 	}
-	var chapter, manifest TreeEntry
+	var chapter TreeEntry
 	for _, e := range v.Entries {
 		if e.ID == input.EntryID {
 			chapter = e
@@ -33,12 +33,8 @@ func (s *VersionStore) startPocket(ctx context.Context, author, project string, 
 	if _, err = s.pocketBytes(ctx, author, project, v, chapter); err != nil {
 		return ProjectVersion{}, err
 	}
-	manifestPath := path.Join(path.Dir(chapter.Path), ".pocket-editor.json")
-	for _, e := range v.Entries {
-		if e.Path == manifestPath {
-			manifest = e
-		}
-	}
+	root := path.Dir(chapter.Path)
+	manifest := pocketManifest(v.Entries, root)
 	var raw pocketJSON
 	name := path.Base(chapter.Path)
 	schema := 2
@@ -58,6 +54,7 @@ func (s *VersionStore) startPocket(ctx context.Context, author, project string, 
 			return ProjectVersion{}, err
 		}
 	} else {
+		manifestPath := path.Join(root, pocketLegacyManifest)
 		raw = pocketJSON{}
 		_ = pocketSet(raw, "schema_version", 2)
 		_ = pocketSet(raw, "book_id", pocketStableUUID(project+":"+manifestPath))

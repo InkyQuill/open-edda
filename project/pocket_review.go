@@ -65,8 +65,8 @@ func (s *VersionStore) ReadPocketReview(ctx context.Context, author, project, ve
 		return result, sql.ErrNoRows
 	}
 	root := path.Dir(chapter.Path)
-	manifest, ok := byPath[path.Join(root, ".pocket-editor.json")]
-	if !ok {
+	manifest := pocketManifest(v.Entries, root)
+	if manifest.ID == "" {
 		return result, sql.ErrNoRows
 	}
 	candidates := []string{strings.TrimSuffix(chapter.Path, ".md") + ".review.json", chapter.Path + ".review.json"}

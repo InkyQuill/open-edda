@@ -54,7 +54,7 @@ func TestBookManagementPreservesWireFieldsMissingChaptersAndFiles(t *testing.T) 
 func TestBookCreatesAtomicallyAndAdoptsOnlyMatchingReviews(t *testing.T) {
 	s, _, _ := newTestVersions(t)
 	entries := pocketBook(t, s, "one", pocketFixture(t, "chapter.review.json"))
-	entries[2] = uploadTestEntry(t, s, "one-manifest", "one/.pocket-editor.json", []byte(`{"schema_version":2,"book_id":"1b4f1cad-c846-4551-a497-a745087f5de2","chapters":[]}`))
+	entries[2] = uploadTestEntry(t, s, "one-manifest", "one/.spine", []byte(`{"schema_version":2,"book_id":"1b4f1cad-c846-4551-a497-a745087f5de2","chapters":[]}`))
 	base := publishTestVersion(t, s, "", "import", entries)
 	title := "Новая глава"
 	input := PocketBookAction{ExpectedVersion: base.ID, OperationID: "create", EntryID: "one-manifest", Title: "Book", CreatePaths: []string{"new.md"}, Chapters: []PocketBookChapter{{ID: "0b4f1cad-c846-4551-a497-a745087f5de2", Path: "chapter.md"}, {ID: "3b4f1cad-c846-4551-a497-a745087f5de2", Path: "new.md", Title: &title}}}

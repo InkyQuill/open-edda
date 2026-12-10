@@ -9,7 +9,16 @@ export function BookNavigation({ version, busy, dirtyIds, run, onSaved, onOpen, 
   version: ProjectVersion; busy: boolean; dirtyIds: Set<string>; run: (work: () => Promise<void>) => Promise<void>;
   onSaved: () => Promise<void>; onOpen: (entry: TreeEntry) => void; error: string;
 }) {
-  const manifests = version.entries.filter(e => e.path === '.pocket-editor.json' || e.path.endsWith('/.pocket-editor.json'));
+  const byRoot = new Map<string, TreeEntry>();
+  for (const entry of version.entries) {
+    if (entry.kind !== 'file') continue;
+    const root = bookRoot(entry.path);
+    const name = entry.path.slice(root.length);
+    if (name === '.spine' || (name === '.pocket-editor.json' && !byRoot.has(root))) {
+      byRoot.set(root, entry);
+    }
+  }
+  const manifests = [...byRoot.values()];
   const [selected, setSelected] = useState('');
   const [retry, setRetry] = useState(0);
   const entry = manifests.find(e => e.id === selected) ?? manifests[0];
@@ -22,7 +31,7 @@ export function BookNavigation({ version, busy, dirtyIds, run, onSaved, onOpen, 
     let cancelled = false;
     if (!entry) return;
     void (async () => {
-      if (entry.kind !== 'file' || entry.bytes > 1024 * 1024) throw new Error('Оглавление должно быть JSON-файлом до 1 МиБ.');
+      if (entry.bytes > 1024 * 1024) throw new Error('Оглавление должно быть JSON-файлом до 1 МиБ.');
       const book = decodeBook(await (await loadFile(version, entry)).text());
       if (!cancelled) setLoaded({ key, book });
     })().catch(cause => { if (!cancelled) setLoaded({ key, error: cause instanceof Error ? cause.message : 'Не удалось прочитать книгу.' }); });
