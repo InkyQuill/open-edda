@@ -84,3 +84,31 @@ func TestBookCreatesAtomicallyAndAdoptsOnlyMatchingReviews(t *testing.T) {
 		t.Fatal("adopted unrelated review")
 	}
 }
+func TestPocketIdentityChapterTitle(t *testing.T) {
+	const id = "0b4f1cad-c846-4551-a497-a745087f5de2"
+	for _, tt := range []struct {
+		name, version, title string
+		valid                bool
+	}{
+		{"v1 omitted", "1", "", true},
+		{"v1 null", "1", `,"title":null`, true},
+		{"v1 string", "1", `,"title":"Chapter"`, true},
+		{"v1 number", "1", `,"title":42`, false},
+		{"v2 omitted", "2", "", true},
+		{"v2 null", "2", `,"title":null`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			data := []byte(`{"schema_version":` + tt.version + `,"book_id":"` + id + `","title":"Book","chapters":[{"id":"` + id + `","path":"one.md"` + tt.title + `}]}`)
+			bookID, chapterID, err := pocketIdentity(data, "one.md")
+			if !tt.valid {
+				if err == nil {
+					t.Fatal("expected invalid chapter title to be rejected")
+				}
+				return
+			}
+			if err != nil || bookID != id || chapterID != id {
+				t.Fatalf("got book %q, chapter %q, error %v", bookID, chapterID, err)
+			}
+		})
+	}
+}

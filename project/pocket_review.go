@@ -165,8 +165,14 @@ func pocketIdentity(data []byte, name string) (string, string, error) {
 			key      string
 			target   any
 			required bool
-		}{{"id", &id, true}, {"path", &p, true}, {"title", &title, version == 1}} {
+		}{{"id", &id, true}, {"path", &p, true}} {
 			if err = pocketField(c, f.key, f.target, f.required); err != nil {
+				return "", "", err
+			}
+		}
+		// A v1 chapter can have no title or explicitly use null.
+		if version != 1 || !bytes.Equal(bytes.TrimSpace(c["title"]), []byte("null")) {
+			if err = pocketField(c, "title", &title, false); err != nil {
 				return "", "", err
 			}
 		}

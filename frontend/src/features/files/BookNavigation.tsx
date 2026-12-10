@@ -69,7 +69,7 @@ export function BookNavigation({ version, busy, dirtyIds, run, onSaved, onOpen, 
     const body = JSON.stringify(draft.book, null, 2) + '\n'; decodeBook(body);
     if (!draft.book.title?.trim() || /[\r\n]/.test(draft.book.title)) throw new Error('Введите название книги в одну строку.');
     if (pending.current?.body !== body) pending.current = { body, operation: crypto.randomUUID() };
-    try { await changeBook(draft.base.projectId, { expectedVersion: draft.base.id, operationId: pending.current.operation, entryId: draft.entry.id, title: draft.book.title, createPaths: draft.createPaths.filter(p => draft.book.chapters.some(c => c.path === p)), chapters: draft.book.chapters.map(({ id, path, title }) => ({ id, path, ...(title === undefined ? {} : { title }) })) }); }
+    try { await changeBook(draft.base.projectId, { expectedVersion: draft.base.id, operationId: pending.current.operation, entryId: draft.entry.id, title: draft.book.title, createPaths: draft.createPaths.filter(p => draft.book.chapters.some(c => c.path === p)), chapters: draft.book.chapters.map(({ id, path, title }) => ({ id, path, ...(typeof title === 'string' ? { title } : {}) })) }); }
     catch (cause) { if (cause instanceof ApiError && cause.status === 409) pending.current = null; throw cause; }
     await onSaved(); pending.current = null; setDraft(null);
   }

@@ -1,4 +1,4 @@
-export type BookChapter = { id: string; path: string; title?: string; [key: string]: unknown };
+export type BookChapter = { id: string; path: string; title?: string | null; [key: string]: unknown };
 export type BookManifest = { schema_version: 1 | 2; book_id: string; title?: string; chapters: BookChapter[]; ignored_files?: string[]; [key: string]: unknown };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const child = (s: unknown): s is string => typeof s === 'string' && !!s && s !== '.' && s !== '..' && !/[\\/\x00-\x1f]/.test(s);
@@ -12,7 +12,8 @@ export function decodeBook(text: string): BookManifest {
   if (!Array.isArray(chapters)) throw new Error('Некорректный список глав.');
   const ids = new Set<string>(), paths = new Set<string>(), sidecars = new Set<string>();
   for (const c of chapters) {
-    if (!object(c) || typeof c.id !== 'string' || !uuid.test(c.id) || !child(c.path) || !c.path.endsWith('.md') || ((v.schema_version === 1 || 'title' in c) && typeof c.title !== 'string')) throw new Error('Некорректная глава в оглавлении.');
+    if (!object(c) || typeof c.id !== 'string' || !uuid.test(c.id) || !child(c.path) || !c.path.endsWith('.md')) throw new Error('Некорректная глава в оглавлении.');
+    if ('title' in c && typeof c.title !== 'string' && !(v.schema_version === 1 && c.title === null)) throw new Error('Некорректная глава в оглавлении.');
     const reviews = [c.path.slice(0, -3) + '.review.json', c.path + '.review.json'];
     if (ids.has(c.id) || paths.has(c.path) || reviews.some(p => sidecars.has(p))) throw new Error('Повтор главы или пересечение имён рецензий.');
     ids.add(c.id); paths.add(c.path); reviews.forEach(p => sidecars.add(p));
