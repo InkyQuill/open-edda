@@ -30,6 +30,7 @@ func runNetworkGet(args []string, output io.Writer) error {
 	id := flags.String("project", "", "project ID")
 	versionID := flags.String("version", "current", "saved version ID")
 	outside := flags.String("outside-checkout", "", "require the destination parent to be the process working directory, outside this checkout")
+	parentIdentity := flags.String("parent-identity", "", "expected device and file ID of the guarded destination parent")
 	if err := flags.Parse(flagArgs); err != nil {
 		return err
 	}
@@ -39,8 +40,8 @@ func runNetworkGet(args []string, output io.Writer) error {
 	if *machine && *id == "" {
 		return errors.New("get --json requires --project")
 	}
-	if err := askProject(id, *server, output); err != nil {
-		return err
+	if (*outside == "") != (*parentIdentity == "") {
+		return errors.New("get requires --outside-checkout and --parent-identity together")
 	}
 	absolute, err := filepath.Abs(destination)
 	if err != nil {
@@ -51,6 +52,11 @@ func runNetworkGet(args []string, output io.Writer) error {
 	if *outside != "" {
 		if !filepath.IsAbs(*outside) || !filepath.IsAbs(destination) || absolute == parent {
 			return errors.New("guarded get requires absolute destination and checkout paths")
+		}
+		// The path supplied as cwd may have been replaced before spawn.
+		device, fileID, err := snapshotWorkingDirectoryIdentity()
+		if err != nil || fileID == 0 || fmt.Sprintf("%d:%d", device, fileID) != *parentIdentity {
+			return errors.New("selected snapshot parent changed or could not be verified")
 		}
 		checkout, err := os.Stat(*outside)
 		if err != nil {
@@ -63,6 +69,9 @@ func runNetworkGet(args []string, output io.Writer) error {
 		// In guarded mode the launcher starts the process in the selected parent.
 		// Keep all writes relative to that directory, without reopening its name.
 		target = filepath.Base(absolute)
+	}
+	if err := askProject(id, *server, output); err != nil {
+		return err
 	}
 	if _, err := os.Lstat(target); err == nil {
 		return errors.New("destination already exists; get never replaces local work")
