@@ -50,6 +50,10 @@ func checkoutMetadata(root string) error {
 	return nil
 }
 func readCheckout(root string) (checkout, error) {
+	return readCheckoutWithDigest(root, nil)
+}
+
+func readCheckoutWithDigest(root string, expected *[sha256.Size]byte) (checkout, error) {
 	var state checkout
 	if err := checkoutMetadata(root); err != nil {
 		return state, fmt.Errorf("not a network checkout; use edda get: %w", err)
@@ -67,6 +71,9 @@ func readCheckout(root string) (checkout, error) {
 	data, err := os.ReadFile(checkoutPath(root))
 	if err != nil {
 		return state, err
+	}
+	if expected != nil && sha256.Sum256(data) != *expected {
+		return state, errors.New("checkout registration changed since verification")
 	}
 	if err = json.Unmarshal(data, &state); err != nil {
 		return state, err

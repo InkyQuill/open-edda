@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -58,6 +60,18 @@ func runMove(args []string, output io.Writer) error {
 	from := flags.String("from", "", "relative source path")
 	to := flags.String("to", "", "relative destination path")
 	var expected *moveSourceIdentity
+	var expectedCheckout *[sha256.Size]byte
+	flags.Func("expect-checkout-sha256", "expected SHA-256 of checkout.json", func(value string) error {
+		if len(value) != hex.EncodedLen(sha256.Size) {
+			return errors.New("expected a SHA-256 hex digest")
+		}
+		var digest [sha256.Size]byte
+		if _, err := hex.Decode(digest[:], []byte(value)); err != nil {
+			return errors.New("expected a SHA-256 hex digest")
+		}
+		expectedCheckout = &digest
+		return nil
+	})
 	flags.Func("expect-source", "expected regular file identity (device:inode)", func(value string) error {
 		devText, inoText, ok := strings.Cut(value, ":")
 		dev, devErr := strconv.ParseUint(devText, 10, 64)
@@ -82,12 +96,14 @@ func runMove(args []string, output io.Writer) error {
 		return err
 	}
 	defer unlock()
-	state, err := readCheckout(root)
+	// Verify the exact bytes that are parsed and used to build the journal,
+	// after acquiring the lock shared by CLI writers.
+	state, err := readCheckoutWithDigest(root, expectedCheckout)
 	if err != nil {
 		return err
 	}
 	if state.Move != nil {
-		if expected != nil {
+		if expected != nil || expectedCheckout != nil {
 			return errors.New("finish the pending move before starting a guarded move")
 		}
 		return finishMove(root, state, output)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -27,6 +28,51 @@ func TestGuardedMoveWithExpectedSource(t *testing.T) {
 	token, _, _ := moveIdentityToken(t, source)
 	runSyncTest(t, "move", root, "--from", "chapter.md", "--to", "renamed.md", "--expect-source", token)
 	actual, _, _ := moveIdentityToken(t, filepath.Join(root, "renamed.md"))
+	if actual != token {
+		t.Fatal("move changed file identity")
+	}
+}
+
+func TestGuardedMoveChecksCheckout(t *testing.T) {
+	root, _, _, _ := updatePair(t)
+	source := filepath.Join(root, "chapter.md")
+	token, _, _ := moveIdentityToken(t, source)
+	original, err := os.ReadFile(checkoutPath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := readCheckout(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Base.ProjectID = "another-project"
+	if err := writePrivateJSON(checkoutPath(root), state); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := os.ReadFile(checkoutPath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{"move", root, "--from", "chapter.md", "--to", "renamed.md", "--expect-source", token, "--expect-checkout-sha256"}
+	err = run(append(args, fmt.Sprintf("%x", sha256.Sum256(original))), &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "checkout registration changed") {
+		t.Fatalf("expected registration mismatch, got %v", err)
+	}
+	current, err := os.ReadFile(checkoutPath(root))
+	if err != nil || !bytes.Equal(current, replacement) {
+		t.Fatalf("replacement registration was not preserved: %v", err)
+	}
+	actual, _, _ := moveIdentityToken(t, source)
+	if actual != token {
+		t.Fatal("source identity changed on refusal")
+	}
+	if _, err := os.Lstat(filepath.Join(root, "renamed.md")); !os.IsNotExist(err) {
+		t.Fatalf("destination must not exist after refusal: %v", err)
+	}
+
+	runSyncTest(t, append(args, fmt.Sprintf("%x", sha256.Sum256(replacement)))...)
+	actual, _, _ = moveIdentityToken(t, filepath.Join(root, "renamed.md"))
 	if actual != token {
 		t.Fatal("move changed file identity")
 	}
