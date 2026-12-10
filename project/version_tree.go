@@ -60,7 +60,8 @@ type VersionLimits struct {
 	MaxEntries      int
 }
 
-func validTreeID(id string) bool {
+// ValidTreeID reports whether id matches the syntax for tree entry and operation IDs.
+func ValidTreeID(id string) bool {
 	if len(id) == 0 || len(id) > 128 {
 		return false
 	}
@@ -118,7 +119,7 @@ func validateTreePath(name string) error {
 }
 
 func canonicalTree(input PublishVersionInput, limits VersionLimits, restoredFrom string) ([]TreeEntry, string, error) {
-	if !validTreeID(input.OperationID) || len(input.Message) > 4096 || !utf8.ValidString(input.Message) || len(input.Entries) > limits.MaxEntries {
+	if !ValidTreeID(input.OperationID) || len(input.Message) > 4096 || !utf8.ValidString(input.Message) || len(input.Entries) > limits.MaxEntries {
 		return nil, "", fmt.Errorf("%w: operation, message or entry limit", ErrInvalidTree)
 	}
 	entries := slices.Clone(input.Entries)
@@ -133,7 +134,7 @@ func canonicalTree(input PublishVersionInput, limits VersionLimits, restoredFrom
 		if err := validateTreePath(entry.Path); err != nil {
 			return nil, "", err
 		}
-		if !validTreeID(entry.ID) || ids[entry.ID] || folded[strings.ToLower(norm.NFC.String(entry.Path))] {
+		if !ValidTreeID(entry.ID) || ids[entry.ID] || folded[strings.ToLower(norm.NFC.String(entry.Path))] {
 			return nil, "", fmt.Errorf("%w: duplicate path or invalid/duplicate ID", ErrInvalidTree)
 		}
 		ids[entry.ID] = true

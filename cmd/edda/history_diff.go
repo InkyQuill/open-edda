@@ -54,7 +54,7 @@ func runNetworkDiff(args []string, output io.Writer) error {
 		return err
 	}
 	if flags.NArg() != 0 || !*machine || !historyID.MatchString(*fromID) ||
-		!historyID.MatchString(*toID) || *fromID == *toID || (*entry != "" && !historyID.MatchString(*entry)) {
+		!historyID.MatchString(*toID) || *fromID == *toID || (*entry != "" && !project.ValidTreeID(*entry)) {
 		return errors.New("usage: edda diff CHECKOUT --from VERSION --to VERSION [--entry ID] --json")
 	}
 	state, err := readCheckout(root)
