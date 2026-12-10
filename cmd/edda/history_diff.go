@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -50,12 +51,13 @@ func runNetworkDiff(args []string, output io.Writer) error {
 	toID := flags.String("to", "", "target version ID")
 	entry := flags.String("entry", "", "file entry ID")
 	machine := flags.Bool("json", false, "output JSON")
+	allowUnavailable := flags.Bool("allow-unavailable", false, "report missing entry content per side")
 	if err := flags.Parse(rest); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || !*machine || !historyID.MatchString(*fromID) ||
-		!historyID.MatchString(*toID) || *fromID == *toID || (*entry != "" && !project.ValidTreeID(*entry)) {
-		return errors.New("usage: edda diff CHECKOUT --from VERSION --to VERSION [--entry ID] --json")
+		!historyID.MatchString(*toID) || *fromID == *toID || (*entry != "" && !project.ValidTreeID(*entry)) || (*allowUnavailable && *entry == "") {
+		return errors.New("usage: edda diff CHECKOUT --from VERSION --to VERSION [--entry ID [--allow-unavailable]] --json")
 	}
 	state, err := readCheckout(root)
 	if err != nil {
@@ -91,11 +93,11 @@ func runNetworkDiff(args []string, output io.Writer) error {
 		if file.ID != *entry {
 			continue
 		}
-		old, err := readHistoryContent(ctx, client, from.ID, file.From)
+		old, err := readHistoryContent(ctx, client, from.ID, file.From, *allowUnavailable)
 		if err != nil {
 			return err
 		}
-		newer, err := readHistoryContent(ctx, client, to.ID, file.To)
+		newer, err := readHistoryContent(ctx, client, to.ID, file.To, *allowUnavailable)
 		if err != nil {
 			return err
 		}
@@ -172,7 +174,7 @@ func historyFiles(from, to []project.TreeEntry) []historyFile {
 	return files
 }
 
-func readHistoryContent(ctx context.Context, client *importClient, version string, entry *project.TreeEntry) (*historyContent, error) {
+func readHistoryContent(ctx context.Context, client *importClient, version string, entry *project.TreeEntry, allowUnavailable bool) (*historyContent, error) {
 	if entry == nil {
 		return nil, nil
 	}
@@ -181,6 +183,10 @@ func readHistoryContent(ctx context.Context, client *importClient, version strin
 	}
 	response, err := client.request(ctx, "GET", "versions/"+url.PathEscape(version)+"/entries/"+url.PathEscape(entry.ID), nil, 0)
 	if err != nil {
+		var status *importHTTPError
+		if allowUnavailable && errors.As(err, &status) && status.code == http.StatusNotFound {
+			return &historyContent{Kind: "unavailable"}, nil
+		}
 		return nil, err
 	}
 	defer response.Body.Close()

@@ -10,6 +10,11 @@ sides, with absent files represented by null and binary or oversized files
 reported explicitly. Text must be UTF-8 without NUL and is limited to 1 MiB per side.
 The command uses authenticated GET requests, does not read working files, and
 does not publish, restore, or create a recovery snapshot.
+Consumers that can use a partial result may add `--allow-unavailable` with
+`--entry`. A historical entry download returning HTTP 404 then produces
+`{"kind":"unavailable"}` for that side, without suppressing the other side.
+Manifest errors, other HTTP errors and integrity failures still fail the command.
+
 
 The immediate priority is projects and local-computer synchronization, then Pocket Editor. Web Galley Desk/Timeline Helper capabilities and local-agent skill parity follow later. See the [verified audit](docs/audit/2026-10-06-project-direction.md), [roadmap](docs/roadmap.md) and [delivery plan](docs/plans/2026-10-06-projects-and-sync.md).
 
