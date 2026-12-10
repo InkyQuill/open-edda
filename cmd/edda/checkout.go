@@ -71,7 +71,11 @@ func readCheckout(root string) (checkout, error) {
 	if err = json.Unmarshal(data, &state); err != nil {
 		return state, err
 	}
-	if state.Schema != 1 || state.Server == "" || state.Base.ID == "" || state.Base.ProjectID == "" {
+	expectedSchema := 1
+	if state.Move != nil && state.Move.ExpectedSource != nil {
+		expectedSchema = guardedMoveCheckoutSchema
+	}
+	if state.Schema != expectedSchema || state.Server == "" || state.Base.ID == "" || state.Base.ProjectID == "" {
 		return state, errors.New("invalid checkout state")
 	}
 	if err = validateCheckoutTree(state.Base.Entries); err != nil {

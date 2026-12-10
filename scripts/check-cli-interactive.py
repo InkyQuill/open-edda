@@ -73,7 +73,7 @@ def dialogue(env, args, steps, cwd=None, ok=True):
             while needle not in pending:
                 assert read(), (args, "missing prompt", prompt, transcript)
             pending = pending.split(needle, 1)[1]
-            os.write(fd, answer.encode())
+            os.write(fd, (answer() if callable(answer) else answer).encode())
         while read():
             pass
         _, status = os.waitpid(pid, 0)
@@ -183,6 +183,28 @@ with tempfile.TemporaryDirectory(prefix="edda-cli-acceptance-") as directory:
             assert not (other / "local-only.txt").exists()
             command(env, "get", other, "--project", projects[0]["id"], ok=False)
             dialogue(env, ["status"], [], cwd=other)
+            # Wait for the real CLI to start and ask for the destination.
+            # Replace its selected source before it can enter the rename path.
+            selected = other / "chapter.md"
+            displaced = other / "original.md"
+            checkout = other / ".edda" / "checkout.json"
+            before_move = checkout.read_bytes()
+            selected_stat = selected.stat()
+
+            def replace_move_source():
+                selected.rename(displaced)
+                selected.write_bytes(displaced.read_bytes())
+                return "renamed.md\n"
+
+            transcript = dialogue(env, ["move", other, "--from", "chapter.md", "--expect-source",
+                                       f"{selected_stat.st_dev}:{selected_stat.st_ino}"],
+                                  [("Destination relative path", replace_move_source)], ok=False)
+            assert "expected move file changed" in transcript, transcript
+            assert not (other / "renamed.md").exists()
+            assert selected.stat().st_ino != selected_stat.st_ino
+            assert displaced.stat().st_ino == selected_stat.st_ino
+            assert checkout.read_bytes() == before_move
+            displaced.replace(selected)
             dialogue(env, ["move", other], [("Source relative path", "chapter.md\n"),
                                             ("Destination relative path", "renamed.md\n")])
             command(env, "send", other)
@@ -294,7 +316,7 @@ with tempfile.TemporaryDirectory(prefix="edda-cli-acceptance-") as directory:
             assert "Server changes received." in tty_take, tty_take
             assert (source / "tty-change.md").read_text() == "new remote content"
             command(env, "logout")
-            print("PASS: real server + terminal login; first send; project selection; get; status; move; "
+            print("PASS: real server + terminal login; first send; project selection; get; status; move and guarded source replacement; "
                   "send/take; conflicts/resolve; history/restore; create/attach/import; human/JSON output; "
                   "exclusion preservation; cancellation; backup/verify/restore; local prototype workflows; all command help; TTY colors/progress, NO_COLOR, narrow terminals, plain pipes and status JSON; logout")
         finally:

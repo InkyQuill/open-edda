@@ -1,12 +1,18 @@
 package main
 
 import (
-	"golang.org/x/sys/unix"
+	"errors"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 func renameNoReplace(from, to string) error {
+	return renameNoReplaceChecked(from, to, nil)
+}
+
+func renameNoReplaceChecked(from, to string, checkSource func(int, string) error) error {
 	fromFD, err := openRenameParent(from)
 	if err != nil {
 		return err
@@ -17,7 +23,13 @@ func renameNoReplace(from, to string) error {
 		return err
 	}
 	defer unix.Close(toFD)
-	return unix.Renameat2(fromFD, filepath.Base(from), toFD, filepath.Base(to), unix.RENAME_NOREPLACE)
+	fromName := filepath.Base(from)
+	if checkSource != nil {
+		if err := checkSource(fromFD, fromName); err != nil {
+			return err
+		}
+	}
+	return unix.Renameat2(fromFD, fromName, toFD, filepath.Base(to), unix.RENAME_NOREPLACE)
 }
 
 // Resolve each parent without following symlinks, then rename relative to pinned
@@ -43,4 +55,22 @@ func openRenameParent(name string) (int, error) {
 		fd = next
 	}
 	return fd, nil
+}
+
+func (id *moveSourceIdentity) checkAt(parent int, name string) error {
+	var stat unix.Stat_t
+	if err := unix.Fstatat(parent, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil ||
+		stat.Mode&unix.S_IFMT != unix.S_IFREG || uint64(stat.Dev) != id.Dev || uint64(stat.Ino) != id.Ino {
+		return errors.New("expected move file changed; inspect files before retrying")
+	}
+	return nil
+}
+
+func (id *moveSourceIdentity) checkPath(name string) error {
+	parent, err := openRenameParent(name)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parent)
+	return id.checkAt(parent, filepath.Base(name))
 }
