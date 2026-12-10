@@ -86,14 +86,6 @@ func writePrivateJSON(path string, value any) error {
 	}
 	return syncDirectory(dir)
 }
-func syncDirectory(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
 func resolveConnection(server string) (connection, error) {
 	saved, err := readConnection()
 	if err != nil {

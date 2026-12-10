@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -30,21 +29,15 @@ type fileStamp struct {
 	Inode    uint64
 	Size     int64
 	Mode     uint32
-	Modified syscall.Timespec
-	Changed  syscall.Timespec
+	Modified digestTime
+	Changed  digestTime
 }
+type digestTime struct{ Sec, Nsec int64 }
+
 type digestRecord struct {
 	Stamp    fileStamp
 	Hash     string
 	Observed int64
-}
-
-func stamp(info os.FileInfo) (fileStamp, bool) {
-	s, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fileStamp{}, false
-	}
-	return fileStamp{uint64(s.Dev), s.Ino, s.Size, s.Mode, s.Mtim, s.Ctim}, true
 }
 
 // OpenDigestIndex only enables persistence for an existing real .edda binding.
@@ -69,7 +62,7 @@ func OpenDigestIndex(directory string) *DigestIndex {
 		return index
 	}
 	index.directory = filepath.Join(directory, ".edda")
-	f, err := os.OpenFile(filepath.Join(index.directory, "index.json"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openDigestIndex(filepath.Join(index.directory, "index.json"))
 	if err != nil {
 		return index
 	}
@@ -119,7 +112,7 @@ func (index *DigestIndex) Hash(ctx context.Context, name string, file *os.File) 
 		return "", 0, false, err
 	}
 	end, valid := stamp(after)
-	if n != before.Size() || (ok && (!valid || st != end)) {
+	if n != before.Size() || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || (ok && (!valid || st != end)) {
 		return "", 0, false, fmt.Errorf("%q changed while hashing", name)
 	}
 	digest := hex.EncodeToString(h.Sum(nil))

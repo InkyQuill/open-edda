@@ -15,7 +15,6 @@ import (
 	"reflect"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/InkyQuill/open-edda/fileproject"
 	"github.com/InkyQuill/open-edda/project"
@@ -117,6 +116,9 @@ func validateCheckoutTree(entries []project.TreeEntry) error {
 		return err
 	}
 	for _, entry := range entries {
+		if _, err := filepath.Localize(entry.Path); err != nil {
+			return fmt.Errorf("remote path %q cannot be represented on this OS", entry.Path)
+		}
 		for _, part := range strings.Split(entry.Path, "/") {
 			switch part {
 			case ".edda", ".git", "node_modules", "__pycache__", ".DS_Store":
@@ -152,15 +154,15 @@ func lockCheckout(root string) (func(), error) {
 		return nil, err
 	}
 	path := filepath.Join(root, ".edda", "sync.lock")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	file, err := openLockFile(path)
 	if err != nil {
 		return nil, err
 	}
-	if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = tryLock(file); err != nil {
 		file.Close()
 		return nil, errors.New("another CLI operation holds this checkout")
 	}
-	return func() { syscall.Flock(int(file.Fd()), syscall.LOCK_UN); file.Close() }, nil
+	return func() { file.Close() }, nil
 }
 
 type objectReuse struct {
@@ -182,7 +184,10 @@ func prepareCheckout(ctx context.Context, client *importClient, version project.
 	}
 	defer destination.Close()
 	downloaded := objectReuse{Root: destination, Paths: map[string]string{}}
-	reuse = append(reuse, downloaded)
+	// Only reuse when the platform can open cached paths without following links.
+	if canReuseCheckoutObjects {
+		reuse = append(reuse, downloaded)
+	}
 	var done, total, transferred int64
 	for _, entry := range version.Entries {
 		if entry.Kind == "file" {
@@ -214,7 +219,7 @@ func prepareCheckout(ctx context.Context, client *importClient, version project.
 			if !ok {
 				continue
 			}
-			candidate, err := cache.Root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+			candidate, err := openRootNoFollow(cache.Root, name)
 			if err != nil {
 				return err
 			}

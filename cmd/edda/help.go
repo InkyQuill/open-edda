@@ -46,9 +46,12 @@ Only missing SHA-256 contents are uploaded. Progress shows stages, counts and by
 Select a project from the list if --project is omitted. Then use edda send FOLDER.
 A nonempty remote must match the local files exactly. --exclude is repeatable.`,
 	"get": `Download a server project into a NEW local folder.
-  edda get [NEW_DIRECTORY] [--project ID] [--server URL] [--version ID] [--quiet]
+  edda get [NEW_DIRECTORY] [--project ID] [--server URL] [--version ID] [--quiet] [--json]
 Missing destination and project are requested. Existing folders are never replaced.
---version selects a historical version; the default is the current version.`,
+--version selects a historical version; the default is the current version.
+--json requires a destination and project and prints a receipt after installation.
+--outside-checkout FOLDER and --parent-identity DEVICE:FILE_ID guard desktop downloads.
+Start get in the selected parent directory and pass its captured filesystem identity.`,
 	"take": `Bring server changes into a connected local folder.
   edda take [FOLDER] [--restart] [--quiet]
 Local edits are merged; conflicting files require edda conflicts and edda resolve.
@@ -57,6 +60,7 @@ when local files have changed; recovery snapshots are retained.
 Verified local contents are reused by SHA-256; only missing contents are downloaded.
 Progress shows stages, counts and bytes; --quiet hides progress.`,
 	"status": `See what changed locally and on your server. No files are downloaded or updated.
+Use --read-only to skip writing the disposable local digest index.
   edda status [FOLDER] [--verbose] [--json]
   edda status [FOLDER] --offline
   edda status [FOLDER] --online [--timeout 5s]

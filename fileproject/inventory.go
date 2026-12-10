@@ -14,7 +14,6 @@ import (
 	"reflect"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/InkyQuill/open-edda/project"
 )
@@ -34,6 +33,15 @@ type InventoryNotice struct {
 }
 
 func ScanInventory(ctx context.Context, directory string, exclusions []string, tracked ...[]project.TreeEntry) (Inventory, error) {
+	return scanInventory(ctx, directory, exclusions, true, tracked...)
+}
+
+// ScanInventoryReadOnly does not persist the disposable digest index.
+func ScanInventoryReadOnly(ctx context.Context, directory string, exclusions []string, tracked ...[]project.TreeEntry) (Inventory, error) {
+	return scanInventory(ctx, directory, exclusions, false, tracked...)
+}
+
+func scanInventory(ctx context.Context, directory string, exclusions []string, saveIndex bool, tracked ...[]project.TreeEntry) (Inventory, error) {
 	ReportProgress(ctx, Progress{Phase: "Scanning local digests"})
 	result := Inventory{Entries: []project.TreeEntry{}, Excluded: []InventoryNotice{}, Problems: []InventoryNotice{}}
 	for _, name := range exclusions {
@@ -147,7 +155,9 @@ func ScanInventory(ctx context.Context, directory string, exclusions []string, t
 	if err := project.ValidateTree(result.Entries); err != nil {
 		result.Problems = append(result.Problems, InventoryNotice{Reason: err.Error()})
 	}
-	index.Save()
+	if saveIndex {
+		index.Save()
+	}
 	return result, nil
 }
 
@@ -176,8 +186,7 @@ func openInventoryFile(root *os.Root, name string) (*os.File, error) {
 	if !before.Mode().IsRegular() {
 		return nil, fmt.Errorf("%q is no longer a regular file", name)
 	}
-	// Nonblocking protects against a regular file being swapped for a FIFO.
-	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	file, err := openInventoryEntry(root, name)
 	if err != nil {
 		return nil, err
 	}

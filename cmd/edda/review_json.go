@@ -16,8 +16,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/InkyQuill/open-edda/fileproject"
 	"github.com/InkyQuill/open-edda/project"
 )
@@ -198,24 +196,10 @@ func readReviewFile(root, name string, size int64) ([]byte, string, error) {
 	if size < 0 || size > 128<<20 {
 		return nil, "", errors.New("snapshot exceeds verification limit")
 	}
-	dir, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	f, err := openReviewSnapshot(root, name)
 	if err != nil {
 		return nil, "", err
 	}
-	parts := strings.Split(name, "/")
-	for i, part := range parts {
-		flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
-		if i < len(parts)-1 {
-			flags |= unix.O_DIRECTORY
-		}
-		next, e := unix.Openat(dir, part, flags, 0)
-		unix.Close(dir)
-		if e != nil {
-			return nil, "", e
-		}
-		dir = next
-	}
-	f := os.NewFile(uintptr(dir), "snapshot")
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
@@ -245,7 +229,7 @@ func readReviewFile(root, name string, size int64) ([]byte, string, error) {
 }
 
 func resolveReview(root, expected, filename string, out io.Writer) error {
-	f, err := os.OpenFile(filename, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	f, err := openExistingNoFollow(filename)
 	if err != nil {
 		return errors.New("cannot read choices")
 	}

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -108,7 +107,7 @@ func lockSessionContext(ctx context.Context) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(filepath.Join(filepath.Dir(path), "session.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	lock, err := openLockFile(filepath.Join(filepath.Dir(path), "session.lock"))
 	if err != nil {
 		return nil, err
 	}
@@ -117,11 +116,11 @@ func lockSessionContext(ctx context.Context) (func(), error) {
 			lock.Close()
 			return nil, err
 		}
-		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := tryLock(lock)
 		if err == nil {
 			break
 		}
-		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN {
+		if !lockWouldBlock(err) {
 			lock.Close()
 			return nil, err
 		}
@@ -134,5 +133,5 @@ func lockSessionContext(ctx context.Context) (func(), error) {
 		case <-timer.C:
 		}
 	}
-	return func() { syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); lock.Close() }, nil
+	return func() { lock.Close() }, nil
 }

@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/InkyQuill/open-edda/store"
-	"github.com/mattn/go-sqlite3"
 )
 
 // Creating a file project commits its empty tree together with the project row.
@@ -23,7 +22,7 @@ func (s *Service) createFileProject(ctx context.Context, input CreateProjectInpu
 	defer tx.Rollback()
 	now := nowString()
 	err = store.New(tx).CreateStoryProject(ctx, store.CreateStoryProjectParams{ID: p.ID, AuthorID: input.AuthorID, Title: p.Title, Slug: p.Slug, Language: p.Language, CreatedAt: now, UpdatedAt: now})
-	if isSQLiteConstraint(err, sqlite3.ErrConstraintUnique) {
+	if store.IsUniqueConstraint(err) {
 		return StoryProject{}, ErrConflict
 	}
 	if err != nil {

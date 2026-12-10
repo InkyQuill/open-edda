@@ -18,31 +18,62 @@ import (
 
 	"github.com/InkyQuill/open-edda/fileproject"
 	"github.com/InkyQuill/open-edda/project"
-	"golang.org/x/sys/unix"
 )
 
 func runNetworkGet(args []string, output io.Writer) error {
 	flags := flag.NewFlagSet("get", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	quiet := flags.Bool("quiet", false, "hide progress")
+	machine := flags.Bool("json", false, "output a verified snapshot receipt")
 	destination, flagArgs := splitOptionalPath(args)
 	server := flags.String("server", "", "server override")
 	id := flags.String("project", "", "project ID")
 	versionID := flags.String("version", "current", "saved version ID")
+	outside := flags.String("outside-checkout", "", "require the destination parent to be the process working directory, outside this checkout")
+	parentIdentity := flags.String("parent-identity", "", "expected device and file ID of the guarded destination parent")
 	if err := flags.Parse(flagArgs); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || destination == "." {
 		return errors.New("usage: edda get NEW_DIRECTORY --project ID [--server URL]")
 	}
-	if err := askProject(id, *server, output); err != nil {
-		return err
+	if *machine && *id == "" {
+		return errors.New("get --json requires --project")
+	}
+	if (*outside == "") != (*parentIdentity == "") {
+		return errors.New("get requires --outside-checkout and --parent-identity together")
 	}
 	absolute, err := filepath.Abs(destination)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Lstat(absolute); err == nil {
+	target, parent := absolute, filepath.Dir(absolute)
+	var checkParent func() error
+	if *outside != "" {
+		if !filepath.IsAbs(*outside) || !filepath.IsAbs(destination) || absolute == parent {
+			return errors.New("guarded get requires absolute destination and checkout paths")
+		}
+		// The path supplied as cwd may have been replaced before spawn.
+		device, fileID, err := snapshotWorkingDirectoryIdentity()
+		if err != nil || fileID == 0 || fmt.Sprintf("%d:%d", device, fileID) != *parentIdentity {
+			return errors.New("selected snapshot parent changed or could not be verified")
+		}
+		checkout, err := os.Stat(*outside)
+		if err != nil {
+			return err
+		}
+		checkParent = func() error { return checkSnapshotParent(parent, *outside, checkout) }
+		if err := checkParent(); err != nil {
+			return err
+		}
+		// In guarded mode the launcher starts the process in the selected parent.
+		// Keep all writes relative to that directory, without reopening its name.
+		target = filepath.Base(absolute)
+	}
+	if err := askProject(id, *server, output); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(target); err == nil {
 		return errors.New("destination already exists; get never replaces local work")
 	} else if !os.IsNotExist(err) {
 		return err
@@ -57,14 +88,24 @@ func runNetworkGet(args []string, output io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, output, finish := observeSync(ctx, output, *quiet)
+	ctx, output, finish := observeSync(ctx, output, *quiet || *machine)
 	defer finish()
 	syncPhase(ctx, "Checking server version")
 	version, err := client.version(ctx, "versions/"+url.PathEscape(*versionID))
 	if err != nil {
 		return err
 	}
-	stage, err := os.MkdirTemp(filepath.Dir(absolute), ".edda-get-")
+	if *versionID != "current" && version.ID != *versionID {
+		return errors.New("server returned a different version")
+	}
+	stageParent := parent
+	if checkParent != nil {
+		if err := checkParent(); err != nil {
+			return err
+		}
+		stageParent = "."
+	}
+	stage, err := makeSnapshotStage(stageParent)
 	if err != nil {
 		return err
 	}
@@ -72,18 +113,70 @@ func runNetworkGet(args []string, output io.Writer) error {
 	if err = downloadCheckout(ctx, client, version, stage, c.Server); err != nil {
 		return err
 	}
-	// Linux no-replace rename prevents a destination created during download from
+	if checkParent != nil {
+		if err := checkParent(); err != nil {
+			return err
+		}
+	}
+	// A no-replace rename prevents a destination created during download from
 	// being overwritten. All files and metadata are durable before installation.
-	if err = unix.Renameat2(unix.AT_FDCWD, stage, unix.AT_FDCWD, absolute, unix.RENAME_NOREPLACE); err != nil {
+	if err = installDirectoryNoReplace(stage, target); err != nil {
 		return fmt.Errorf("install checkout without overwriting: %w", err)
 	}
-	if err = syncDirectory(filepath.Dir(absolute)); err != nil {
+	if err = syncDirectory(stageParent); err != nil {
 		return err
+	}
+	if checkParent != nil {
+		if err := checkParent(); err != nil {
+			return err
+		}
+	}
+	if *machine {
+		return json.NewEncoder(output).Encode(struct {
+			Schema    int    `json:"schema_version"`
+			Project   string `json:"project"`
+			Version   string `json:"version"`
+			Directory string `json:"directory"`
+		}{1, version.ProjectID, version.ID, absolute})
 	}
 	heading(output, styled(output, "32", "Project downloaded."))
 	statusLine(output, "Folder", terminalText(absolute))
 	fmt.Fprintln(output, "Next: open the folder and run edda status.")
 	return nil
+}
+
+// Resolve aliases only for validation. The caller never writes through parent.
+func checkSnapshotParent(parent, checkoutPath string, checkout os.FileInfo) error {
+	currentCheckout, err := os.Stat(checkoutPath)
+	if err != nil || !checkout.IsDir() || !os.SameFile(checkout, currentCheckout) {
+		return errors.New("working checkout changed during snapshot download")
+	}
+	cwd, err := os.Stat(".")
+	if err != nil {
+		return err
+	}
+	ancestor, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		return err
+	}
+	selected, err := os.Stat(ancestor)
+	if err != nil || !os.SameFile(cwd, selected) {
+		return errors.New("selected snapshot parent changed")
+	}
+	for info := selected; ; {
+		if os.SameFile(info, checkout) {
+			return errors.New("select a new directory outside the working checkout")
+		}
+		next := filepath.Dir(ancestor)
+		if next == ancestor {
+			return nil
+		}
+		ancestor = next
+		info, err = os.Stat(ancestor)
+		if err != nil {
+			return err
+		}
+	}
 }
 
 func networkRoot(command string, args []string) (string, error) {
@@ -279,7 +372,7 @@ func runNetworkSend(args []string, output io.Writer) error {
 		if !info.Mode().IsRegular() {
 			return errors.New("staged file must be regular")
 		}
-		file, err := stage.OpenFile(entry.ID, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		file, err := openRootNoFollow(stage, entry.ID)
 		if err != nil {
 			return err
 		}
